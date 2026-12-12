@@ -30,8 +30,8 @@ case "$1" in
     elif [[ "$scenario" == update || "$scenario" == drift || "$scenario" == foreign || "$scenario" == retry ]]; then
       echo "$old refs/heads/main"
     fi
-    if [[ -e "$state/released" ]]; then echo "$new refs/tags/v0.4.0"
-    elif [[ "$scenario" == retry ]]; then echo "$old refs/tags/v0.4.0"; fi ;;
+    if [[ -e "$state/released" ]]; then echo "$new refs/tags/v0.5.0"
+    elif [[ "$scenario" == retry ]]; then echo "$old refs/tags/v0.5.0"; fi ;;
   rev-parse)
     if [[ "$localrepo" == yes && "$scenario" == drift ]]; then echo "$new"
     elif [[ "$2" == 'FETCH_HEAD^{tree}' ]]; then
@@ -62,8 +62,8 @@ case "$1 $2" in
     if [[ "$scenario" == public ]]; then echo blocked; else echo 1234; fi ;;
   "repo create") [[ "$3" == jerram-vcp/TwinDesk && "$4" == --private ]]; touch "$state/repo" ;;
   "release create")
-    [[ "$3" == v0.4.0 && "$5" == jerram-vcp/TwinDesk && "$7" == "$new" ]]
-    [[ "$*" == *"dist/latest.json dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip" ]]
+    [[ "$3" == v0.5.0 && "$5" == jerram-vcp/TwinDesk && "$7" == "$new" ]]
+    [[ "$*" == *"dist/latest.json dist/latest.sig dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip" ]]
     [[ "$*" != *--clobber* && "$*" != *--force* ]]
     touch "$state/released" ;;
   "release view") echo ok ;;
@@ -90,12 +90,13 @@ def fixture(path):
         f.parent.mkdir(exist_ok=True, parents=True)
         f.write_text("TwinDesk")
     shutil.copy2(publisher, path / publisher.name)
+    (path / "scripts/package.sh").write_text('#!/bin/bash\n[[ "$1" == --verify ]] && [[ "${scenario:-}" != bad_signature ]]\n')
     (path / ".env").write_text("DO NOT COPY")
     (path / "leak").write_text("DO NOT COPY")
     hashes = {}
     for role in ("Host", "Receiver"):
         data = plistlib.dumps({"CFBundleIdentifier": "local.twindesk." + role.lower(),
-                               "CFBundleShortVersionString": "0.4.0"})
+                               "CFBundleShortVersionString": "0.5.0"})
         (path / role / 'Info.plist').write_bytes(data)
         z = path / "dist" / f"TwinDesk-{role}.zip"
         prefix = f"TwinDesk {role}.app/Contents/"
@@ -104,7 +105,7 @@ def fixture(path):
             for name in (f'MacOS/TwinDesk{role}', 'Resources/App.icns', '_CodeSignature/CodeResources'):
                 bundle.writestr(prefix + name, b'placeholder')
         hashes[role] = hashlib.sha256(z.read_bytes()).hexdigest()
-    (path / 'dist/latest.json').write_text(json.dumps({'version':'0.4.0','sha256':hashes}))
+    (path / 'dist/latest.json').write_text(json.dumps({'version':'0.5.0','sha256':hashes}))
 
 def check(scenario):
     with tempfile.TemporaryDirectory() as tmp:
@@ -144,5 +145,5 @@ def check(scenario):
         print(scenario, "ok")
 
 for case in ("create", "update", "retry", "drift", "foreign", "public", "account",
-             "tampered", "leak", "symlink", "mismatch"):
+             "tampered", "leak", "symlink", "mismatch", "bad_signature"):
     check(case)

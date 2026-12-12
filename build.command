@@ -1,9 +1,15 @@
 #!/bin/bash
-# Optional local build on a recent Mac with Xcode command line tools.
+# Build locally. --package also creates and verifies a signed update in dist/.
 set -euo pipefail
 cd "$(dirname "$0")"
+case "${1:-}" in
+    '') package=no ;;
+    --package) package=yes ;;
+    *) echo 'Usage: ./build.command [--package]' >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || { echo 'Usage: ./build.command [--package]' >&2; exit 2; }
 out="$(mktemp -d "$PWD/Build.XXXXXX")"
-common=(-fobjc-arc -fobjc-arc-exceptions -fblocks -O2 -ICommon -framework Cocoa -framework QuartzCore -framework Network -framework Security -framework CoreServices)
+common=(-fobjc-arc -fobjc-arc-exceptions -fblocks -O2 -ICommon -framework Cocoa -framework QuartzCore -framework Network -framework Security -framework CoreServices -framework LocalAuthentication)
 for role in Host Receiver; do
     root="$out/TwinDesk $role.app"
     bin="$root/Contents/MacOS/TwinDesk$role"
@@ -15,7 +21,12 @@ for role in Host Receiver; do
     else
         xcrun --sdk macosx clang -target x86_64-apple-macos10.15 "${common[@]}" -framework AVFoundation -framework CoreMedia -framework CoreFoundation Receiver/*.m Common/*.m -o "$bin"
     fi
-    codesign --sign - "$root"
+    codesign --sign - --timestamp=none "$root"
     codesign --verify --strict "$root"
 done
-open "$out"
+if [[ "$package" == yes ]]; then
+    /bin/bash scripts/package.sh --from-build "$out"
+    /bin/rm -rf "$out"
+else
+    open "$out"
+fi

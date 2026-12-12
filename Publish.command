@@ -14,10 +14,11 @@ export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EM
 owner=jerram-vcp
 repo="$owner/TwinDesk"
 url="https://github.com/$repo.git"
-version=0.4.0
-tag="v$version"
 cd "$(dirname "$0")"
 src="$(pwd -P)"
+version="$(plutil -extract CFBundleShortVersionString raw -o - Host/Info.plist)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version." >&2; exit 1; }
+tag="v$version"
 fail() { printf '\nStopped. %s\n' "$*" >&2; exit 1; }
 command -v gh >/dev/null || fail 'Install GitHub CLI from https://cli.github.com, then run gh auth login in Terminal.'
 git --version >/dev/null || fail 'Install Git with xcode-select --install in Terminal.'
@@ -35,18 +36,19 @@ work="$tmp/tree"
 mkdir -p "$work"
 # Never copy arbitrary files, untracked build output, dotfiles, keys or .git.
 files=(
-    README.md build.command Publish.command
+    README.md build.command Publish.command .gitignore scripts/package.sh scripts/sign-update.sh
     Common/Link.h Common/Link.m Common/Pointer.h Common/UI.h Common/UI.m Common/Wire.h
-    Common/Release.h Common/InstallUpdate.h Common/InstallUpdate.m Common/Updater.h Common/Updater.m
+    Common/Release.h Common/ReleaseSignature.h Common/ReleaseSignature.m Common/UpdateFetch.h Common/UpdateFetch.m Common/InstallUpdate.h Common/InstallUpdate.m Common/Updater.h Common/Updater.m
     Host/App.icns Host/Capture.h Host/Capture.m Host/DisplayState.h Host/Info.plist Host/Pacing.h
     Host/PointerSender.h Host/PointerSender.m Host/VirtualDisplays.h Host/VirtualDisplays.m Host/main.m
     Receiver/AnnexB.h Receiver/App.icns Receiver/Info.plist Receiver/PointerOverlay.h
     Receiver/PointerOverlay.m Receiver/VideoView.h Receiver/VideoView.m Receiver/main.m
     tests/avc.c tests/bench_avc.c tests/check_zips.py tests/displays.c tests/response.c
     tests/run.sh tests/video.py tests/wire.c tests/release.c tests/publisher.py
-    dist/latest.json dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip
+    tests/signature.m tests/signature.sh tests/update.m tests/run-update.sh tests/updater.m tests/run-updater.sh
+    dist/latest.json dist/latest.sig dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip
 )
-assets=(dist/latest.json dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip)
+assets=(dist/latest.json dist/latest.sig dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip)
 echo "Checking TwinDesk $tag before publishing to private $repo…"
 for path in "${files[@]}"; do
     dir="$(dirname "$path")"
@@ -59,7 +61,8 @@ for path in "${files[@]}"; do
     fi
 done
 cd "$work"
-chmod +x Publish.command build.command tests/run.sh
+chmod +x Publish.command build.command tests/run.sh scripts/package.sh scripts/sign-update.sh
+/bin/bash scripts/package.sh --verify
 field() { plutil -extract "$2" raw -o - "$1"; }
 [[ "$(field dist/latest.json version)" = "$version" ]] || fail 'Wrong release version.'
 for role in Host Receiver; do
@@ -161,7 +164,7 @@ refs="$(g ls-remote --refs "$url")"
 [[ "$(refsha "refs/tags/$tag")" = "$commit" && "$(refsha refs/heads/main)" = "$commit" ]] ||
     fail 'The main branch and release tag must point to the same source.'
 result="$(gh release view "$tag" --repo "$repo" --json isDraft,isPrerelease,assets --jq \
-    'if .isDraft == false and .isPrerelease == false and ([.assets[].name] | sort) == ["TwinDesk-Host.zip","TwinDesk-Receiver.zip","latest.json"] then "ok" else "blocked" end')"
+    'if .isDraft == false and .isPrerelease == false and ([.assets[].name] | sort) == ["TwinDesk-Host.zip","TwinDesk-Receiver.zip","latest.json","latest.sig"] then "ok" else "blocked" end')"
 [[ "$result" = ok ]] || fail 'Release is not a complete, published stable build.'
 mkdir "$tmp/downloads"
 gh release download "$tag" --repo "$repo" --dir "$tmp/downloads"

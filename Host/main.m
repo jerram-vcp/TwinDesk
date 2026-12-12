@@ -56,7 +56,7 @@ static NSString *Addresses(void) {
     [appMenu insertItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@"" atIndex:0].target = self;
     [appMenu insertItem:[NSMenuItem separatorItem] atIndex:1];
     _panel = Panel(@"Host",550,560);
-    _panel.title = @"TwinDesk Host 0.4";
+    _panel.title = [@"TwinDesk Host " stringByAppendingString:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]];
     _panel.delegate = self;
     NSView *v = _panel.contentView;
     Action(v,@"Updates…",NSMakeRect(284,26,102,35),self,@selector(checkForUpdates:));
@@ -97,6 +97,7 @@ static NSString *Addresses(void) {
     [self modeChanged:nil];
     [_panel makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    TDScheduleUpdates(_panel, ^BOOL{ return self->_displays != nil; });
 }
 - (void)checkForUpdates:(id)sender {
     [_panel makeKeyAndOrderFront:nil];
@@ -132,6 +133,7 @@ static NSString *Addresses(void) {
     [NSPasteboard.generalPasteboard setString:_code.stringValue forType:NSPasteboardTypeString];
 }
 - (void)toggle:(id)sender {
+    if (_panel.attachedSheet) return;
     if (_displays) { [self stop:@"Stopped. Starting again creates a new code."]; return; }
     if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) {
         _status.stringValue = @"Allow TwinDesk Host in Privacy & Security → Screen & System Audio Recording. Quit and reopen this app, then start again.";

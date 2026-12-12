@@ -1,4 +1,4 @@
-# TwinDesk 0.4
+# TwinDesk 0.5.0
 
 Extend an Apple Silicon Mac onto one or two Intel iMacs. Keep the Studio Display connected to the MacBook. It needs no software.
 
@@ -8,19 +8,33 @@ Extend an Apple Silicon Mac onto one or two Intel iMacs. Keep the Studio Display
 | 27-inch 2017 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Receiver.zip) | Right |
 | 27-inch 2013 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Receiver.zip) | Left |
 
-## First installation or upgrade from 0.3
+## First installation or upgrade from 0.2 or 0.3
 
-Keep your working apps for rollback. Quit them and unzip each 0.4 download on its target Mac. Move the app into Applications and open it. Start with **2017 only** and **Fast Wi-Fi** on Host. Use the new pairing code, **Right** and **Fast pointer** on the 2017 Receiver. Leave the address empty for automatic discovery.
+Keep your working copies. When you are ready to switch, move windows back to your main display, stop streaming and quit the old apps. Unzip the Host on your MacBook. Send the Receiver ZIP to the iMac, unzip it there and put each app in Applications. Open each new app. Give the Host screen recording access if macOS asks.
 
-## Updating from this version
+Start with **2017 only** and **Fast Wi-Fi** on Host. On the 2017 iMac, select **Right** and **Fast pointer**. Leave the address blank and enter the new pairing code. The Studio Display stays connected to the MacBook.
 
-1. On the computer you want to update, stop streaming. Use Esc in Receiver or Stop displays in Host. Move windows back first.
-2. Choose **Updates…** and confirm this Mac. Host selects the MacBook. Receiver offers the two iMacs and preselects the model it recognises. Click **Check for Updates**.
-3. If a newer release exists, choose **Install & Relaunch**. The new app is installed alongside the old one if writable, otherwise in your user Applications folder. The current copy stays open until launch succeeds. Update Dock shortcuts to the new version.
+If you have version 0.4, use its **Updates…** button to install 0.5.0.
 
-The updater needs read access to this private repository. It can use a signed-in GitHub CLI in a standard install location. Otherwise choose **GitHub Access…** and use a GitHub fine-grained personal access token limited to TwinDesk with Contents read-only. Paste it into the app only. Keychain storage is optional and local to that Mac. Use **Forget token** to remove the saved copy. Revoke access in GitHub to invalidate the token. No credential is bundled. You can also download from the private release page with your own authorised GitHub login. An iMac can stream without GitHub access.
+## Updating this Mac
 
-The updater reads [the version manifest](dist/latest.json) on main and fetches the selected package from that same repository. It checks the SHA-256 digest, expected ZIP layout, bundle identifier, macOS requirement, architecture, newer version and code signature. Keep repository write access restricted. The digest is only as trustworthy as that repository. Builds are ad-hoc signed and macOS may ask you to approve opening them. The MacBook cannot install software remotely on either iMac.
+Choose **Updates…** and check the selected Mac. The Host updates the MacBook. Both iMacs use the same Intel Receiver package. Each installation updates only the computer it runs on.
+
+Under **When TwinDesk is idle**, choose an option, then click **Check for Updates** to save it.
+
+- **Check automatically and ask to install** is the default. TwinDesk checks soon after launch and every six hours while open, provided it has GitHub access. Choose **Install & Relaunch** or **Later** when a new version is available.
+- **Install and relaunch automatically** downloads and opens a verified update when the app is idle. macOS may still ask you to approve the new copy.
+- **Only check when I ask** disables background checks.
+
+TwinDesk waits while streaming or connecting. If the network is down or a session is active, it checks again when idle at five-minute intervals. For a manual check, move your windows back first, then click **Stop displays** on Host or press **Esc** in Receiver. The new app sits alongside the old one, or in your user Applications folder if the current folder is read-only. The old copy stays open until launch succeeds. Update any Dock shortcut to use the new version.
+
+### Private access
+
+The updater can use a signed-in GitHub CLI on this Mac. Otherwise choose **Updates… → GitHub Access…** and enter a fine-grained GitHub token restricted to **jerram-vcp/TwinDesk** with **Contents** set to **Read-only**. Keep it out of chat and email. Select **Save in this Mac’s Keychain** for automatic checks. Use **Forget token** to remove it from this Mac. Revoke the token on GitHub to invalidate it. No GitHub access is needed for streaming. You can also transfer the Receiver ZIP from the MacBook.
+
+### Verification and recovery
+
+The updater reads one GitHub commit per check. It verifies the exact manifest against the embedded TwinDesk publisher key before accepting a newer version. It checks the selected ZIP’s SHA-256 digest, file layout, app identity, macOS requirement, architecture and macOS code signature. If a check fails, keep using the previous app and retry from **Updates…**. The TwinDesk update signature is separate from Apple notarisation.
 
 ## Responsiveness
 
@@ -62,7 +76,7 @@ Press **Esc** on an iMac to leave full screen. TwinDesk keeps its virtual deskto
 
 Host uses private CoreGraphics virtual display APIs and ScreenCaptureKit with filters for only the selected virtual IDs. It adds the screens one at a time, retries failed registration once with a fresh display identity and can detach mirrors involving a TwinDesk display for the session. It checks active desktop geometry and mirroring. Successful checks expire within 60 ms, with invalidation on display-change notifications. The main physical screens are not selected for capture. It uses VideoToolbox for H.264 encoding and Network.framework TLS with a fresh random pre-shared code. Keep the code private. TwinDesk keeps its pairing code in memory. The GitHub update credential is separate. Using Copy code places it on the system clipboard. Use only on a trusted network. This prototype has not had a security audit.
 
-The included binaries were cross-compiled on Linux with Zig's Clang and macOS SDK 15.2. The archive checks verify Mach-O targets, page digests, Info.plist and resource hashes. Ad-hoc signing provides no verified publisher identity. This 0.4 build has not been exercised on physical Macs. The private display interfaces, permission prompts, live TLS connection and end-to-end performance require real Mac testing.
+The 0.5.0 Host and Receiver builds use Xcode command line tools on macOS. The archive checks verify Mach-O targets, page digests, Info.plist and resource hashes. The installer tests run in temporary copies on the development Mac. Live display registration, the permission prompts, pairing and performance on the two Intel iMacs need a hardware check.
 
 For a hardware check, verify two additional extended displays in macOS Displays while the Studio remains primary. Move different windows to Left and Right, exercise the pointer and scroll each. Press Esc on one iMac and verify the other stays connected. Reconnect and verify a static image appears. Finally stop Host and verify the prior layout returns.
 
@@ -75,6 +89,10 @@ From this directory, `bash tests/run.sh` checks desktop registration and readine
 
 ## Publishing a build
 
-Keep both Info.plist versions and the application version labels in sync. Build, verify, then package each .app with the standard Unix zip tool, keeping the original top-level app name and the expected bundle structure. Update the version and SHA-256 hashes in dist/latest.json. Keep each file below 1 MiB for the GitHub Contents API. Publish both ZIPs and the manifest together in one commit on main and link those files from the stable release. This repository is private. Never embed credentials in source, command arguments, logs or releases.
+1. Update the version and build numbers in both Info.plist files. The window titles read those versions directly.
+2. From the current main checkout, run `./build.command --package` on the publishing Mac. It builds both apps and signs the manifest. Each ZIP must stay below 1 MiB for the GitHub Contents API.
+3. Run `bash tests/run.sh`, `python3 tests/video.py`, `bash tests/signature.sh`, `bash tests/run-updater.sh`, `bash tests/run-update.sh`, `python3 tests/check_zips.py dist` and `python3 tests/publisher.py`. Use `bash scripts/package.sh --verify` to check the signed files without rebuilding.
+4. With release approval, publish the source, both ZIPs, latest.json and latest.sig together on the private main branch. Attach the same four files to the tagged GitHub release. The maintainer helper `Publish.command` checks repository identity and privacy and refuses conflicting tags. If using the helper, fast-forward the local checkout to its published commit.
+5. Run `bash tests/run-updater.sh --live` on the published checkout. This uses the app’s GitHub client to check the remote commit and compare all four downloads byte for byte.
 
-Publish.command is a maintainer helper for the named release version. It checks the signed-in owner and repository privacy and will refuse unrelated changes, conflicting tags and mismatched packages. It is not part of end-user installation.
+The publisher’s P-256 private key lives in the publishing Mac’s Library/Application Support/TwinDesk Publisher folder, outside the checkout. Keep an encrypted backup. Never put it in the repository, a handoff or an app. If it is lost, installed versions cannot authenticate a replacement key without a manual upgrade.

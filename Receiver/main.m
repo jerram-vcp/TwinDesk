@@ -12,7 +12,7 @@
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
 
-@interface Receiver : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@interface Receiver : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
 @end
 @implementation Receiver {
     NSWindow *_panel;
@@ -24,7 +24,7 @@
     nw_connection_t _conn, _cursor;
     NSButton *_fast;
     PointerOverlay *_overlay;
-    double _lastPointer;
+    double _lastPointer, _deferUpdatesUntil;
     NSUInteger _epoch, _frames;
     BOOL _playing, _active;
     int _retry;
@@ -37,7 +37,7 @@
     [appMenu insertItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@"" atIndex:0].target = self;
     [appMenu insertItem:[NSMenuItem separatorItem] atIndex:1];
     _panel = Panel(@"Receiver",478,448);
-    _panel.title=@"TwinDesk Receiver 0.4";
+    _panel.title = [@"TwinDesk Receiver " stringByAppendingString:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]];
     _panel.delegate = self;
     NSView *v = _panel.contentView;
     Action(v,@"Updates…",NSMakeRect(340,26,117,35),self,@selector(checkForUpdates:));
@@ -59,6 +59,7 @@
     Label(card,@"MacBook address   ·   optional",NSMakeRect(18,161,390,20),13,Subtle());
     _address = Field(card,@"Automatic on this network",NSMakeRect(16,184,394,30));
     _address.stringValue = [prefs stringForKey:@"host"] ?: @"";
+    _code.delegate = _address.delegate = self;
     _status = Label(v,@"Press Esc on this iMac to exit full screen and return here for updates.",NSMakeRect(28,345,415,49),13,Subtle());
     _toggle = Action(v,@"Connect",NSMakeRect(312,392,145,35),self,@selector(toggle:));
     _toggle.keyEquivalent = @"\r";
@@ -70,6 +71,7 @@
     _panel.initialFirstResponder = _code;
     [_panel makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    TDScheduleUpdates(_panel, ^BOOL{ return self->_active || CACurrentMediaTime() < self->_deferUpdatesUntil; });
     _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
         if (e.keyCode == 53 && self->_active) {
             [self finish:@"Disconnected. Press Connect to resume."];
@@ -77,6 +79,9 @@
         }
         return e;
     }];
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    _deferUpdatesUntil = CACurrentMediaTime() + 120;
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     return item.action != @selector(checkForUpdates:) || !_playing;
@@ -87,6 +92,7 @@
     TDShowUpdates(_panel, _active);
 }
 - (void)toggle:(id)sender {
+    if (_panel.attachedSheet) return;
     if (_active) { [self finish:@"Connection cancelled."]; return; }
     if (!TDNormalize(_code.stringValue)) {
         _status.stringValue = @"Enter all 16 characters of the code on the MacBook. Dashes are optional.";
@@ -283,6 +289,7 @@
 - (void)finish:(NSString *)message {
     [self disconnect];
     _active = NO;
+    _deferUpdatesUntil = CACurrentMediaTime() + 120;
     _toggle.title = @"Connect";
     _code.enabled = _address.enabled = _side.enabled = _fast.enabled = YES;
     _status.stringValue = message;

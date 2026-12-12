@@ -174,8 +174,34 @@ static NSString *MakeStage(NSString *folder) {
     return dir;
 }
 
-// Publish beside the running app. RENAME_EXCL won't replace anything, even
-// if two copies of TwinDesk try to install the same version concurrently.
+// Reuse an already installed copy only when its complete regular-file tree
+// matches the verified staging bundle. Never follow links in either tree.
+static BOOL SameBundle(NSString *staged, NSString *existing) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    struct stat left, right;
+    if (lstat(staged.fileSystemRepresentation, &left) ||
+        lstat(existing.fileSystemRepresentation, &right) ||
+        !S_ISDIR(left.st_mode) || !S_ISDIR(right.st_mode)) return NO;
+    NSMutableSet *expected = [NSMutableSet set];
+    for (NSString *relative in [fm enumeratorAtPath:staged]) {
+        NSString *a = [staged stringByAppendingPathComponent:relative];
+        NSString *b = [existing stringByAppendingPathComponent:relative];
+        if (lstat(a.fileSystemRepresentation, &left) || lstat(b.fileSystemRepresentation, &right)) return NO;
+        if (S_ISDIR(left.st_mode)) {
+            if (!S_ISDIR(right.st_mode)) return NO;
+        } else if (!S_ISREG(left.st_mode) || !S_ISREG(right.st_mode) ||
+                   left.st_nlink != 1 || right.st_nlink != 1 ||
+                   (left.st_mode & 0111) != (right.st_mode & 0111) ||
+                   ![fm contentsEqualAtPath:a andPath:b]) return NO;
+        [expected addObject:relative];
+    }
+    NSMutableSet *actual = [NSMutableSet set];
+    for (NSString *relative in [fm enumeratorAtPath:existing]) [actual addObject:relative];
+    return [actual isEqualToSet:expected];
+}
+
+// Publish beside the running app. An exact copy from an earlier interrupted
+// launch is reused. RENAME_EXCL never replaces any existing application.
 static NSString *Publish(NSString *app, NSString *folder, NSString *name, NSString *version) {
     for (int i = 1; i <= 99; ++i) {
         NSString *suffix = i == 1 ? @"" : [NSString stringWithFormat:@" (%d)", i];
@@ -184,6 +210,7 @@ static NSString *Publish(NSString *app, NSString *folder, NSString *name, NSStri
         if (renamex_np(app.fileSystemRepresentation, dest.fileSystemRepresentation, RENAME_EXCL) == 0)
             return dest;
         if (errno != EEXIST) break;
+        if (SameBundle(app, dest)) return dest;
     }
     return nil;
 }

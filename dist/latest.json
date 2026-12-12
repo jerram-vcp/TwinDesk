@@ -1,7 +1,1 @@
-{
-  "version": "0.4.0",
-  "sha256": {
-    "Host": "b334bc801ed1bf75fdd04c34df7197d34829485a425e61faf500d32f9c247071",
-    "Receiver": "63783ed9baab137e728dc4f06262a0106904c04efa3a395407e884b4f1279ec4"
-  }
-}
+{"sha256":{"Receiver":"74aa5366f1eab79ef1d6ef01b97be24a7307cf7526c03881b27211272fc195ab","Host":"c7ba097860e7ced256267a0edce19d38456e465816f969b254ee0dc96d520bcb"},"version":"0.5.0"}
