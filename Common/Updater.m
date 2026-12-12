@@ -8,7 +8,7 @@
 // controls a URL, a command, or an extraction path.
 static NSString *const repo=@"jerram-vcp/TwinDesk";
 static NSString *const keyService=@"local.twindesk.github.read";
-static NSString *const tdMediaType=@"application/vnd.github.raw+json";
+static NSString *const tdMediaType=@"application/vnd.github+json";
 static NSArray *targets(void) { return @[@"MacBook Pro  ·  Host",@"2017 iMac  ·  Receiver",@"2013 iMac  ·  Receiver"]; }
 static NSString *ghPath(void) {
     for (NSString *path in @[@"/opt/homebrew/bin/gh",@"/usr/local/bin/gh",@"/opt/local/bin/gh"])
@@ -147,10 +147,29 @@ static TDUpdater *active;
         dispatch_async(dispatch_get_main_queue(),^{
             if (serial!=self.request || self!=active) return;
             [self.session finishTasksAndInvalidate]; self.session=nil; self.task=nil;
-            if (!data.length || data.length>16*1024*1024) {
+            if (!data.length || data.length>2*1024*1024) {
                 [self finishProgress];
                 [self access:error ?: @"The download failed. Check the repository and your GitHub sign-in."];
-            } else done(data,nil);
+                return;
+            }
+            // GitHub Contents encodes small files inside JSON. This also
+            // avoids binary stream transformations by CLI output filters.
+            id item=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            NSString *expected=[@"dist/" stringByAppendingString:name];
+            if (![item isKindOfClass:NSDictionary.class] || ![item[@"type"] isEqual:@"file"] ||
+                ![item[@"path"] isEqual:expected] || ![item[@"encoding"] isEqual:@"base64"] ||
+                ![item[@"size"] isKindOfClass:NSNumber.class] || ![item[@"content"] isKindOfClass:NSString.class]) {
+                [self finishProgress];
+                [self notice:@"Unsupported download" body:@"Check that the signed app ZIP is under 1 MiB in the private repository."];
+                return;
+            }
+            NSData *decoded=[[NSData alloc] initWithBase64EncodedString:item[@"content"] options:NSDataBase64DecodingIgnoreUnknownCharacters];
+            if (!decoded.length || decoded.length!=[item[@"size"] unsignedIntegerValue]) {
+                [self finishProgress];
+                [self notice:@"Incomplete download" body:@"Check for updates again. The original app is unchanged."];
+                return;
+            }
+            done(decoded,nil);
         });
     };
     if (!self.token.length) {

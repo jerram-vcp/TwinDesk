@@ -2,11 +2,11 @@
 
 Extend an Apple Silicon Mac onto one or two Intel iMacs. Keep the Studio Display connected to the MacBook. It needs no software.
 
-| Computer | Download from the latest private release | Setting |
+| Computer | Download from the private repository | Setting |
 | --- | --- | --- |
-| MacBook Pro M5 Max | [Host](https://github.com/jerram-vcp/TwinDesk/releases/latest/download/TwinDesk-Host.zip) | 2017 only or Both iMacs |
-| 27-inch 2017 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/releases/latest/download/TwinDesk-Receiver.zip) | Right |
-| 27-inch 2013 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/releases/latest/download/TwinDesk-Receiver.zip) | Left |
+| MacBook Pro M5 Max | [Host](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Host.zip) | 2017 only or Both iMacs |
+| 27-inch 2017 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Receiver.zip) | Right |
+| 27-inch 2013 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Receiver.zip) | Left |
 
 ## First installation or upgrade from 0.3
 
@@ -75,6 +75,6 @@ From this directory, `bash tests/run.sh` checks desktop registration and readine
 
 ## Publishing a build
 
-Keep both Info.plist versions and the application version labels in sync. Build, verify, then package each .app with the standard Unix zip tool, keeping the original top-level app name and the expected bundle structure. Update the version and SHA-256 hashes in dist/latest.json. Publish both ZIPs and the manifest together in one commit on main and attach the same files to the stable release. This repository is private. Never embed credentials in source, command arguments, logs or releases.
+Keep both Info.plist versions and the application version labels in sync. Build, verify, then package each .app with the standard Unix zip tool, keeping the original top-level app name and the expected bundle structure. Update the version and SHA-256 hashes in dist/latest.json. Keep each file below 1 MiB for the GitHub Contents API. Publish both ZIPs and the manifest together in one commit on main and link those files from the stable release. This repository is private. Never embed credentials in source, command arguments, logs or releases.
 
 Publish.command is a maintainer helper for the named release version. It checks the signed-in owner and repository privacy and will refuse unrelated changes, conflicting tags and mismatched packages. It is not part of end-user installation.
