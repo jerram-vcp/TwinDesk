@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 root = Path(__file__).resolve().parents[1]
 publisher = root / "Publish.command"
+version = plistlib.loads((root / "Host/Info.plist").read_bytes())["CFBundleShortVersionString"]
 paths = publisher.read_text().split("\nfiles=(\n", 1)[1].split("\n)", 1)[0].split()
 mocks = {
     "git": r"""
@@ -27,11 +28,11 @@ case "$1" in
   ls-remote)
     [[ "$3" == https://github.com/jerram-vcp/TwinDesk.git ]]
     if [[ -e "$state/push" ]]; then echo "$new refs/heads/main"
-    elif [[ "$scenario" == update || "$scenario" == drift || "$scenario" == foreign || "$scenario" == retry ]]; then
+    elif [[ "$scenario" != empty && "$scenario" != mismatch ]]; then
       echo "$old refs/heads/main"
     fi
-    if [[ -e "$state/released" ]]; then echo "$new refs/tags/v0.5.0"
-    elif [[ "$scenario" == retry ]]; then echo "$old refs/tags/v0.5.0"; fi ;;
+    if [[ -e "$state/released" ]]; then echo "$new refs/tags/v__TWIN_DESK_VERSION__"
+    elif [[ "$scenario" == retry ]]; then echo "$old refs/tags/v__TWIN_DESK_VERSION__"; fi ;;
   rev-parse)
     if [[ "$localrepo" == yes && "$scenario" == drift ]]; then echo "$new"
     elif [[ "$2" == 'FETCH_HEAD^{tree}' ]]; then
@@ -57,14 +58,35 @@ echo "gh $1 $2" >> "$log"
 case "$1 $2" in
   "api user") if [[ "$scenario" == account ]]; then echo stranger; else echo jerram-vcp; fi ;;
   "api repos/jerram-vcp/TwinDesk")
-    [[ "$4" == *'.private == true'* && "$4" == *'.owner.login == "jerram-vcp"'* ]]
-    if [[ "$scenario" == create && ! -e "$state/repo" ]]; then echo 'HTTP 404' >&2; exit 1; fi
-    if [[ "$scenario" == public ]]; then echo blocked; else echo 1234; fi ;;
-  "repo create") [[ "$3" == jerram-vcp/TwinDesk && "$4" == --private ]]; touch "$state/repo" ;;
+    [[ "$4" == *'.id == 1493782450'* && "$4" == *'.full_name == "jerram-vcp/TwinDesk"'* &&
+       "$4" == *'.owner.login == "jerram-vcp"'* && "$4" == *'.private == false'* &&
+       "$4" == *'.visibility == "public"'* && "$4" == *'.permissions.admin == true'* &&
+       "$4" == *'.fork == false'* && "$4" == *'.archived == false'* ]]
+    count=0
+    if [[ -e "$state/identity-count" ]]; then read -r count < "$state/identity-count"; fi
+    count=$((count+1)); echo "$count" > "$state/identity-count"
+    if [[ "$scenario" == missing ]]; then echo 'HTTP 404' >&2; exit 1; fi
+    if [[ "$scenario" == private || "$scenario" == wrong_owner || "$scenario" == wrong_id ||
+          "$scenario" == fork || "$scenario" == archived || "$scenario" == no_admin ||
+          ( "$scenario" == visibility_drift && $count -ge 2 ) ||
+          ( "$scenario" == id_drift && $count -ge 2 ) ||
+          ( "$scenario" == release_guard && $count -ge 4 ) ]]; then
+        echo blocked
+    else echo 1493782450; fi ;;
   "release create")
-    [[ "$3" == v0.5.0 && "$5" == jerram-vcp/TwinDesk && "$7" == "$new" ]]
+    [[ "$3" == v__TWIN_DESK_VERSION__ && "$5" == jerram-vcp/TwinDesk && "$7" == "$new" ]]
     [[ "$*" == *"dist/latest.json dist/latest.sig dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip" ]]
     [[ "$*" != *--clobber* && "$*" != *--force* ]]
+    notes=
+    prior=
+    for argument in "$@"; do
+      if [[ "$prior" == --notes-file ]]; then notes="$argument"; fi
+      prior="$argument"
+    done
+    [[ -s "$notes" ]]
+    grep -q 'full screen' "$notes"
+    grep -q 'without a GitHub account' "$notes"
+    grep -q 'TwinDesk Controls source' "$notes"
     touch "$state/released" ;;
   "release view") echo ok ;;
   "release download")
@@ -84,6 +106,8 @@ for k in sys.argv[2].split('.'):
 print(d)
 """
 
+mocks = {k: v.replace("__TWIN_DESK_VERSION__", version) for k, v in mocks.items()}
+
 def fixture(path):
     for name in paths:
         f = path / name
@@ -96,7 +120,7 @@ def fixture(path):
     hashes = {}
     for role in ("Host", "Receiver"):
         data = plistlib.dumps({"CFBundleIdentifier": "local.twindesk." + role.lower(),
-                               "CFBundleShortVersionString": "0.5.0"})
+                               "CFBundleShortVersionString": version})
         (path / role / 'Info.plist').write_bytes(data)
         z = path / "dist" / f"TwinDesk-{role}.zip"
         prefix = f"TwinDesk {role}.app/Contents/"
@@ -105,7 +129,7 @@ def fixture(path):
             for name in (f'MacOS/TwinDesk{role}', 'Resources/App.icns', '_CodeSignature/CodeResources'):
                 bundle.writestr(prefix + name, b'placeholder')
         hashes[role] = hashlib.sha256(z.read_bytes()).hexdigest()
-    (path / 'dist/latest.json').write_text(json.dumps({'version':'0.5.0','sha256':hashes}))
+    (path / 'dist/latest.json').write_text(json.dumps({'version':version,'sha256':hashes}))
 
 def check(scenario):
     with tempfile.TemporaryDirectory() as tmp:
@@ -117,7 +141,7 @@ def check(scenario):
         (state / "plutil").write_text("#!" + sys.executable + "\n" + plutil)
         for name in (*mocks.keys(), "plutil"):
             (state / name).chmod(0o700)
-        if scenario in ("update", "drift", "foreign"):
+        if scenario not in ("empty", "mismatch", "retry"):
             (path / ".git").mkdir()  # Empty marker in this synthetic fixture only.
         if scenario == "tampered":
             (path / "dist/TwinDesk-Host.zip").write_text("damaged")
@@ -133,17 +157,19 @@ def check(scenario):
         run = subprocess.run(["/bin/bash", "Publish.command"], cwd=path, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         events = log.read_text()
-        verified = scenario in ("create", "update", "retry")
-        pushed = scenario in ("create", "update", "mismatch")
+        verified = scenario in ("empty", "update", "retry")
+        pushed = scenario in ("empty", "update", "mismatch", "release_guard")
+        released = scenario in ("empty", "update", "mismatch")
         trace = (scenario, run.returncode, run.stdout, events)
         assert (run.returncode == 0) == verified, trace
-        assert ("Verified private release" in run.stdout) == verified, trace
+        assert ("Verified public release" in run.stdout) == verified, trace
         assert ("git push" in events) == pushed, trace
-        assert ("gh release create" in events) == pushed, trace
-        assert ("gh repo create" in events) == (scenario == "create"), trace
+        assert ("gh release create" in events) == released, trace
+        assert "gh repo create" not in events and "gh repo edit" not in events, trace
         assert not list(state.glob("TwinDesk-publish.*")), trace
         print(scenario, "ok")
 
-for case in ("create", "update", "retry", "drift", "foreign", "public", "account",
-             "tampered", "leak", "symlink", "mismatch", "bad_signature"):
+for case in ("empty", "update", "retry", "drift", "foreign", "private", "wrong_owner", "wrong_id",
+             "missing", "fork", "archived", "no_admin", "visibility_drift", "id_drift", "release_guard",
+             "account", "tampered", "leak", "symlink", "mismatch", "bad_signature"):
     check(case)

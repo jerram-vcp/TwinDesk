@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-enum { TDLeft = 1, TDRight = 2, TDAck = 0xa1, TDMaxBytes = 8*1024*1024,
+enum { TDLeft = 1, TDRight = 2, TDAck = 0xa1, TDEndDisplay = 0xe0, TDMaxBytes = 8*1024*1024,
        TDHeaderSize = 5, TDWindow = 2 };
 #define TD_PORT "49821"
 

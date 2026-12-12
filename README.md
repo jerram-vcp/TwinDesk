@@ -1,98 +1,63 @@
-# TwinDesk 0.5.0
+# TwinDesk 0.6.1
 
-Extend an Apple Silicon Mac onto one or two Intel iMacs. Keep the Studio Display connected to the MacBook. It needs no software.
+Use one or two Intel iMacs as extended screens for an Apple Silicon MacBook. The Studio Display stays connected as usual. TwinDesk lives in the Mac menu bar under the two overlapping screens.
 
-| Computer | Download from the private repository | Setting |
+## Install
+
+| Mac | App | Requirement |
 | --- | --- | --- |
-| MacBook Pro M5 Max | [Host](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Host.zip) | 2017 only or Both iMacs |
-| 27-inch 2017 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Receiver.zip) | Right |
-| 27-inch 2013 iMac | [Receiver](https://github.com/jerram-vcp/TwinDesk/raw/refs/heads/main/dist/TwinDesk-Receiver.zip) | Left |
+| Each MacBook | [TwinDesk Host](https://github.com/jerram-vcp/TwinDesk/releases/latest/download/TwinDesk-Host.zip) | Apple Silicon, macOS 14 or later |
+| Each iMac | [TwinDesk Receiver](https://github.com/jerram-vcp/TwinDesk/releases/latest/download/TwinDesk-Receiver.zip) | Intel, macOS Catalina 10.15 or later |
+| MacBook, optional | [TwinDesk Controls](Widget/README.md) | Desktop widget from macOS 14, Control Centre from macOS 26 |
 
-## First installation or upgrade from 0.2 or 0.3
+Keep your working copies. Move windows back before stopping an older session. Quit the older apps when ready to switch. Unzip each new app and put it in Applications. Receiver 0.6.1 works with Host 0.6.0 or 0.6.1. The full-screen fix is in Receiver. Update both apps for independent update checks. Six-digit pairing requires 0.6.0 or later on both ends.
 
-Keep your working copies. When you are ready to switch, move windows back to your main display, stop streaming and quit the old apps. Unzip the Host on your MacBook. Send the Receiver ZIP to the iMac, unzip it there and put each app in Applications. Open each new app. Give the Host screen recording access if macOS asks.
+Allow local network access on each Mac and incoming connections if asked. Host needs Screen & System Audio Recording permission. Reopen it if macOS asks. Host and Receiver are locally signed prototypes without Apple notarisation.
 
-Start with **2017 only** and **Fast Wi-Fi** on Host. On the 2017 iMac, select **Right** and **Fast pointer**. Leave the address blank and enter the new pairing code. The Studio Display stays connected to the MacBook.
+## Connect from the MacBook
 
-If you have version 0.4, use its **Updates…** button to install 0.5.0.
+1. Open Receiver on an iMac. It shows six digits. If the panel is closed, choose **Connect → Show This iMac’s Code** on that iMac.
+2. On either MacBook, open Host and click the overlapping screens in the menu bar. Choose **Connect** and the iMac’s name.
+3. Enter the six digits. The last digit submits the code. Click **Left** or **Right** in the picture of the displays and choose **Connect**. The iMac hides its own menu bar and Dock during full-screen playback. Esc restores them.
 
-## Updating this Mac
+For two iMacs, tick **Use two iMacs** when choosing the first screen. Repeat **Connect** for the second iMac and enter its own code. The second gets the free side. The usual arrangement is the 2013 iMac on the left and the 2017 iMac on the right. Either iMac can also work alone.
 
-Choose **Updates…** and check the selected Mac. The Host updates the MacBook. Both iMacs use the same Intel Receiver package. Each installation updates only the computer it runs on.
+Press **Esc** on an iMac to free it and show a fresh code. The other MacBook can then take it. A lost connection retries automatically. To bring your windows back to the physical displays and end the whole session, choose **Disconnect** on Host. **Quit** also ends the session.
 
-Under **When TwinDesk is idle**, choose an option, then click **Check for Updates** to save it.
+## Menu bar
 
-- **Check automatically and ask to install** is the default. TwinDesk checks soon after launch and every six hours while open, provided it has GitHub access. Choose **Install & Relaunch** or **Later** when a new version is available.
-- **Install and relaunch automatically** downloads and opens a verified update when the app is idle. macOS may still ask you to approve the new copy.
-- **Only check when I ask** disables background checks.
+- **Connect** lists available TwinDesk machines on the local network. A short suffix distinguishes machines with similar names. Selecting a name limits pairing to that machine.
+- **Display Location** shows the left and right screens. During a session, **Arrange Screens** opens macOS Displays for further changes. The gear opens picture and network settings.
+- **Disconnect** releases the virtual displays on Host. On the iMac, Esc leaves full screen.
+- **Check for Updates** checks this Mac and offers the update preferences.
+- **Quit** closes the app.
 
-TwinDesk waits while streaming or connecting. If the network is down or a session is active, it checks again when idle at five-minute intervals. For a manual check, move your windows back first, then click **Stop displays** on Host or press **Esc** in Receiver. The new app sits alongside the old one, or in your user Applications folder if the current folder is read-only. The old copy stays open until launch succeeds. Update any Dock shortcut to use the new version.
+To start from an iMac instead, choose **Connect → Pair from iMac** on Host. Pick a side or enable both displays and click **Show Code**. In Receiver, choose **Connect** and the MacBook’s name. Enter the code from Host, choose the side and click **Connect**. In this direction, both Receivers use the same Host code. **Enter MacBook Code** also works without selecting a name. If discovery is unavailable, put the Host address in the Receiver gear panel first.
 
-### Private access
+## Updates
 
-The updater can use a signed-in GitHub CLI on this Mac. Otherwise choose **Updates… → GitHub Access…** and enter a fine-grained GitHub token restricted to **jerram-vcp/TwinDesk** with **Contents** set to **Read-only**. Keep it out of chat and email. Select **Save in this Mac’s Keychain** for automatic checks. Use **Forget token** to remove it from this Mac. Revoke the token on GitHub to invalidate it. No GitHub access is needed for streaming. You can also transfer the Receiver ZIP from the MacBook.
+From 0.6.1, choose **Check for Updates** on any Mac. Both apps read the public TwinDesk repository directly. Neither needs a GitHub account, token or command line tools. Each check uses a single Git revision for the signed manifest and download. Pairing and streaming stay on the local network.
 
-### Verification and recovery
+To move from 0.6.0, use **Check for Updates** on the MacBook if it already has GitHub CLI access. Otherwise, download Host once using the link above. For an older Receiver, connect to the updated Host, press Esc on the iMac and leave Host running while you check for updates on the iMac. You can also download Receiver directly.
 
-The updater reads one GitHub commit per check. It verifies the exact manifest against the embedded TwinDesk publisher key before accepting a newer version. It checks the selected ZIP’s SHA-256 digest, file layout, app identity, macOS requirement, architecture and macOS code signature. If a check fails, keep using the previous app and retry from **Updates…**. The TwinDesk update signature is separate from Apple notarisation.
+If an iMac cannot reach GitHub, it can still get a newer signed Receiver package from a paired MacBook. Updates install on the computer doing the check. Each new copy sits alongside its predecessor.
 
-## Responsiveness
+The default is to check automatically and ask before installing. You can choose to check manually or install and relaunch while idle. The updater verifies the publisher signature, expected application, version, architecture, package contents, SHA-256 digest and local macOS code signature. It never installs during a connection.
 
-**Fast Wi-Fi** keeps the desktop at 2560 × 1440 and streams a smaller 1920 × 1080 picture at up to 60 fps. Text may look softer. **Sharp 60** sends full 1440p at up to 60 fps. **Sharp 30** limits full 1440p to 30 fps. To switch presets, stop Host, select the new preset and start again. You will get a new pairing code. Each stream adjusts its target bitrate separately in response to frame acknowledgements.
+## Picture and connection
 
-**Fast pointer** sends position and basic cursor shape separately over a second encrypted connection. Each motion update carries five bytes of application data plus transport overhead. Receiver draws it over the video. The pointer can move ahead of a dragged window. macOS may substitute a standard arrow for an application-specific cursor. For custom CAD cursors or if you see two pointers, press Esc on the iMac, uncheck **Fast pointer** and reconnect. Host then includes the cursor in the video. Fast pointer requires Host and Receiver 0.3 or later.
+Use **Fast Wi-Fi** for a 2560 × 1440 desktop streamed at 1920 × 1080, up to 60 frames per second. **Sharp 60** and **Sharp 30** send the full 1440p picture. Disconnect to change the preset. The **Fast pointer** switch on Receiver lets it draw the cursor separately. Turn it off for custom cursor shapes.
 
-To compare presets, scroll the same document for ten seconds and watch the Host card. The fps value counts acknowledged video frames. Idle is expected when the screen is still. Round trip is the time from sending a compressed frame until the iMac acknowledges submitting it for display. It excludes capture, encoding, final decode and panel refresh. It is not an end-to-end input latency reading.
+Use the same local network. Ethernet can help if the picture stutters. If a Mac is missing, check Local Network access and make sure Receiver is open and free. The apps use Bonjour and local TCP ports 49821 through 49824. Avoid isolated guest networks. If macOS mirrors a screen, choose **Display Location → Arrange Screens** and select **Extended display** for that TwinDesk screen.
 
-Later, use **Both iMacs** on Host and choose **Left** on the 2013 iMac. Both iMacs use the same Intel Receiver. The Studio Display stays connected as usual.
+Host uses private CoreGraphics virtual display APIs, ScreenCaptureKit and VideoToolbox. It checks for independent desktops before sending frames. Six-digit codes authenticate an EC-JPAKE exchange. TLS uses a separate random session secret. Codes and session credentials are held in memory. Choosing Copy Code puts the digits on the system clipboard. Local Mac names are visible through Bonjour. Use a trusted local network. See [Mbed TLS attribution](Pairing/NOTICE.md).
 
-If Host reports mirroring, leave it open. Click **Arrange screens…**, select the named TwinDesk screen in System Settings and change **Use as** to **Extended display**. Host keeps checking the layout and will continue automatically. If you need help, share the status at the bottom of Host without the pairing code.
+## Build and verify
 
-## Quick start
+Use a current macOS SDK and the Xcode command line tools. Run `bash build.command` for local app builds. The build downloads the pinned Mbed TLS source archive, checks its digest and caches the required components. Build [the optional widget](Widget/README.md) separately.
 
-1. Keep the Studio Display plugged into the MacBook. Put the MacBook and both iMacs on the same home network. Ethernet is best. Sign in to macOS on all three.
-2. On the MacBook, unzip the Host ZIP. Drag TwinDesk Host to Applications, open it, select the iMac or **Both iMacs** and press **Start displays**. Allow local network, incoming connections and screen recording when requested. If prompted, quit and reopen Host, then start again.
-3. AirDrop the Receiver ZIP to each selected iMac. Unzip, put TwinDesk Receiver in Applications and open it. Use **Left** for 2013 and **Right** for 2017. Enter the same code from Host in both apps. Leave the address empty and press **Connect**. The full screen view opens on the first keyframe.
+The publishing Mac can run `bash build.command --package` to sign Receiver, embed its verified archive in Host, then sign the release manifest. Keep the publisher key outside the checkout and retain an encrypted backup. Keep each ZIP under 1 MiB for compatibility with earlier versions.
 
-The Intel receiver requires macOS Catalina 10.15 or later. The Apple Silicon host requires macOS 14 or later. No app runs on the Studio Display. The 2017 iMac scales the received image to fit its 5K panel.
+Run `bash tests/run.sh`, `python3 tests/video.py` with FFmpeg, `bash tests/signature.sh`, `bash tests/run-update.sh`, `bash tests/run-updater.sh`, `python3 tests/check_zips.py dist` and `bash scripts/package.sh --verify`. The pairing, invitation, discovery, cache, crypto and relay checks have individual scripts under tests. For the real local Bonjour and AppKit checks, use `tests/run-pair-bonjour.sh --live-local` and `tests/run-menu.sh --live-local`. These use test services and never start screen capture. On an Intel Mac or a Mac with Rosetta, run `tests/run-presentation.sh --live-local x86_64` to verify full-screen playback geometry, menu hiding, reconnection and restoration. This briefly activates a transparent video view.
 
-These prototype builds are ad-hoc signed without Apple notarization. If macOS blocks an unidentified developer, review the source or build it yourself if desired. If you trust the app, try opening it once, then use **System Settings → Privacy & Security → Open Anyway**. Older macOS versions have **System Preferences → Security & Privacy → General** or Control-click the app and choose Open. Do not change system-wide security settings.
-
-## Using it
-
-Move windows with the MacBook's keyboard and pointer. The iMac apps show the desktop and can render the pointer locally. Click **Arrange screens** on the MacBook if you want the panels in a different order. The app places the virtual displays outside the existing layout. If the MacBook is beside the Studio Display, the nearest screen on one side may be the laptop. To put the Studio between the two iMacs, arrange the laptop beneath it in Displays.
-
-Press **Esc** on an iMac to leave full screen. TwinDesk keeps its virtual desktop until you press **Stop displays** or quit Host. This avoids moving windows during a short interruption. Stopping releases the selected desktops and invalidates the code. Move important windows back before stopping. No drivers or background services are installed.
-
-## Quick fixes
-
-- **No code** — Check Host under Privacy & Security → Screen & System Audio Recording, reopen it and start again. Exit full-screen apps before starting. If macOS reports unavailable virtual display APIs, record the exact message and macOS version.
-- **Cannot connect** — Enter the manual address shown on Host in Receiver. If two addresses appear, try the one on the iMac's network. Allow Local Network access and incoming Host connections. Stay off guest networks and VPNs during the test. The apps use Bonjour and TCP 49821 on the local link. No router port forwarding is needed.
-- **Wrong screen** — Press Esc and choose the other side. Each side takes one receiver. To change both assignments disconnect both first.
-- **Blank, laggy or frozen picture** — Try Esc, then Connect. Start with Fast Wi-Fi. Try Ethernet if available. If needed stop Host, restart and enter the new code on both iMacs. Protected video may appear black. The older iMac's H.264 decoding speed is unverified.
-- **After sleep or a cable change** — Restart the session if the displays did not recover. Stopping Host also brings back windows on a disconnected iMac.
-
-## Scope and checks
-
-Host uses private CoreGraphics virtual display APIs and ScreenCaptureKit with filters for only the selected virtual IDs. It adds the screens one at a time, retries failed registration once with a fresh display identity and can detach mirrors involving a TwinDesk display for the session. It checks active desktop geometry and mirroring. Successful checks expire within 60 ms, with invalidation on display-change notifications. The main physical screens are not selected for capture. It uses VideoToolbox for H.264 encoding and Network.framework TLS with a fresh random pre-shared code. Keep the code private. TwinDesk keeps its pairing code in memory. The GitHub update credential is separate. Using Copy code places it on the system clipboard. Use only on a trusted network. This prototype has not had a security audit.
-
-The 0.5.0 Host and Receiver builds use Xcode command line tools on macOS. The archive checks verify Mach-O targets, page digests, Info.plist and resource hashes. The installer tests run in temporary copies on the development Mac. Live display registration, the permission prompts, pairing and performance on the two Intel iMacs need a hardware check.
-
-For a hardware check, verify two additional extended displays in macOS Displays while the Studio remains primary. Move different windows to Left and Right, exercise the pointer and scroll each. Press Esc on one iMac and verify the other stays connected. Reconnect and verify a static image appears. Finally stop Host and verify the prior layout returns.
-
-## Optional source build
-
-On a Mac with a recent Xcode Command Line Tools installation and macOS SDK 15 or later, run `bash build.command` from this source folder. The script creates a new folder with both ad-hoc signed apps. These are local builds. The published builds are in dist/. There are no third-party app dependencies. Use the same build on both iMacs.
-
-From this directory, `bash tests/run.sh` checks desktop registration and readiness, framing, independent flow control, credit accounting, pointer packing, adaptive bitrate, keyframe recovery and the AVC parser under sanitizers. `python3 tests/video.py` needs FFmpeg with libx264 and a C compiler. It checks 1080p and 1440p H.264 streams against decoded frame digests. See tests/bench_avc.c for a parser microbenchmark. It measures CPU time for parsing, not display latency. `python3 tests/check_zips.py /path/to/downloads` checks the two distributed ZIP files when named TwinDesk-Host.zip and TwinDesk-Receiver.zip.
-
-
-## Publishing a build
-
-1. Update the version and build numbers in both Info.plist files. The window titles read those versions directly.
-2. From the current main checkout, run `./build.command --package` on the publishing Mac. It builds both apps and signs the manifest. Each ZIP must stay below 1 MiB for the GitHub Contents API.
-3. Run `bash tests/run.sh`, `python3 tests/video.py`, `bash tests/signature.sh`, `bash tests/run-updater.sh`, `bash tests/run-update.sh`, `python3 tests/check_zips.py dist` and `python3 tests/publisher.py`. Use `bash scripts/package.sh --verify` to check the signed files without rebuilding.
-4. With release approval, publish the source, both ZIPs, latest.json and latest.sig together on the private main branch. Attach the same four files to the tagged GitHub release. The maintainer helper `Publish.command` checks repository identity and privacy and refuses conflicting tags. If using the helper, fast-forward the local checkout to its published commit.
-5. Run `bash tests/run-updater.sh --live` on the published checkout. This uses the app’s GitHub client to check the remote commit and compare all four downloads byte for byte.
-
-The publisher’s P-256 private key lives in the publishing Mac’s Library/Application Support/TwinDesk Publisher folder, outside the checkout. Keep an encrypted backup. Never put it in the repository, a handoff or an app. If it is lost, installed versions cannot authenticate a replacement key without a manual upgrade.
+With release approval, test the publisher using `python3 tests/publisher.py`, then run `bash Publish.command` from the publishing Mac. It checks the public repository identity, publishes the source and four distribution files together on `main`, and attaches the same files to the versioned release. After publishing, verify the published checkout with `bash tests/run-updater.sh --live`.

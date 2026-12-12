@@ -3,14 +3,10 @@
 #import "ReleaseSignature.h"
 #import "UpdateFetch.h"
 #import "InstallUpdate.h"
-#import <Security/Security.h>
-#import <LocalAuthentication/LocalAuthentication.h>
+#import "UpdateRelay.h"
+#import "UpdateCache.h"
 #import <sys/sysctl.h>
 
-// All endpoints are fixed to one private repository. The manifest never
-// controls a URL, a command, or an extraction path.
-static NSString *const repo=@"jerram-vcp/TwinDesk";
-static NSString *const keyService=@"local.twindesk.github.read";
 static NSString *const updateMode = @"TwinDeskUpdateMode";
 typedef NS_ENUM(NSInteger, TDMode) { TDManual, TDNotify, TDInstall };
 static TDMode mode(void) {
@@ -20,32 +16,6 @@ static TDMode mode(void) {
     return value==TDInstall ? TDInstall : (value==TDManual ? TDManual : TDNotify);
 }
 static NSArray *targets(void) { return @[@"MacBook Pro  ·  Host",@"2017 iMac  ·  Receiver",@"2013 iMac  ·  Receiver"]; }
-static NSMutableDictionary *query(void) {
-    return [@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
-              (__bridge id)kSecAttrService:keyService,(__bridge id)kSecAttrAccount:repo} mutableCopy];
-}
-static NSString *savedToken(BOOL silent) {
-    NSMutableDictionary *q=query();
-    q[(__bridge id)kSecReturnData]=@YES;
-    if (silent) {
-        LAContext *context = [LAContext new];
-        context.interactionNotAllowed = YES;
-        q[(__bridge id)kSecUseAuthenticationContext] = context;
-    }
-    CFTypeRef result=NULL;
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)q,&result)!=errSecSuccess) return nil;
-    return [[NSString alloc] initWithData:CFBridgingRelease(result) encoding:NSUTF8StringEncoding];
-}
-static BOOL remember(NSString *token) {
-    NSMutableDictionary *q=query();
-    NSDictionary *values=@{(__bridge id)kSecValueData:[token dataUsingEncoding:NSUTF8StringEncoding]};
-    OSStatus result=SecItemUpdate((__bridge CFDictionaryRef)q,(__bridge CFDictionaryRef)values);
-    if (result!=errSecItemNotFound) return result==errSecSuccess;
-    [q addEntriesFromDictionary:values];
-    q[(__bridge id)kSecAttrAccessible]=(__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
-    return SecItemAdd((__bridge CFDictionaryRef)q,NULL)==errSecSuccess;
-}
-
 // Compare only the signed manifest. An asset can never change role or repository.
 static NSDictionary *validatedManifest(NSData *raw, NSData *signature, NSString *installed, BOOL host) {
     if (!TDVerifyRelease(raw,signature)) return nil;
@@ -65,10 +35,12 @@ static NSDictionary *validatedManifest(NSData *raw, NSData *signature, NSString 
 @property(nonatomic,strong) NSWindow *parent;
 @property(nonatomic,strong) NSAlert *progress;
 @property(nonatomic,strong) TDUpdateFetch *fetch;
-@property(nonatomic,copy) NSString *token, *installed, *commit;
+@property(nonatomic,copy) NSString *installed, *commit;
+@property(nonatomic,strong) nw_connection_t relay;
+@property(nonatomic,strong) NSData *receiverZIP;
 @property(nonatomic,copy) BOOL (^busy)(void);
 @property(nonatomic) NSInteger target;
-@property(nonatomic) BOOL host, save, background;
+@property(nonatomic) BOOL host, background;
 @end
 
 static TDUpdater *active;
@@ -79,16 +51,86 @@ static void markChecked(void) {
 static BOOL checkDue(void) {
     return mode()!=TDManual && NSDate.timeIntervalSinceReferenceDate>=nextCheck;
 }
+// A paired Host can also supply a signed Receiver update when the iMac is offline.
+static NSString *pairedAddress, *pairedSecret;
+static nw_connection_t prefetch;
+static NSUInteger pairingGeneration;
+static NSTimeInterval prefetchedUntil;
+void TDRememberPairedHost(NSString *address, NSString *secret) {
+    if (!address.length || !secret.length) return;
+    BOOL same=[pairedAddress isEqual:address] && [pairedSecret isEqual:secret];
+    pairedAddress=[address copy]; pairedSecret=[secret copy];
+    if (same && (prefetch || NSDate.timeIntervalSinceReferenceDate<prefetchedUntil)) return;
+    NSUInteger epoch=++pairingGeneration;
+    if (prefetch) nw_connection_cancel(prefetch);
+    prefetch=nil;
+    prefetchedUntil=0;
+    if (mode()==TDManual) return;
+    prefetch=TDReceiveUpdate(address,secret,^(NSDictionary *files){
+        if (epoch!=pairingGeneration) return;
+        prefetch=nil;
+        if (files && TDCacheReceiverUpdate(files)) {
+            prefetchedUntil=NSDate.timeIntervalSinceReferenceDate+6*60*60;
+            nextCheck=0;
+        }
+    });
+}
+
+static NSMutableArray *waiting;
+static TDUpdateFetch *packageFetch;
+static NSTimeInterval freshUntil;
+static void deliver(NSDictionary *files) {
+    if (files) TDCacheReceiverUpdate(files);
+    NSDictionary *verified=TDLocalReceiverUpdate();
+    if (verified) freshUntil=NSDate.timeIntervalSinceReferenceDate+300;
+    NSArray *callbacks=[waiting copy]; waiting=nil; packageFetch=nil;
+    for (void (^reply)(NSDictionary *) in callbacks) reply(verified);
+}
+void TDProvideReceiverUpdate(void (^done)(NSDictionary *files)) {
+    if (NSDate.timeIntervalSinceReferenceDate<freshUntil) {
+        NSDictionary *cache=TDLocalReceiverUpdate();
+        if (cache) { done(cache); return; }
+    }
+    if (waiting) {
+        if (waiting.count<8) [waiting addObject:[done copy]]; else done(nil);
+        return;
+    }
+    if (mode()==TDManual) { done(TDLocalReceiverUpdate()); return; }
+    waiting=[NSMutableArray arrayWithObject:[done copy]];
+    packageFetch=[TDUpdateFetch new];
+    TDUpdateFetch *request=packageFetch;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,9*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if (request==packageFetch) { [request cancel]; deliver(nil); }
+    });
+    [request resolveMain:^(NSData *sha,NSString *failure) {
+        if (failure) { deliver(nil); return; }
+        NSString *commit=[[[NSString alloc] initWithData:sha encoding:NSASCIIStringEncoding]
+                          stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        [request readAsset:@"latest.json" atCommit:commit done:^(NSData *raw,NSString *err){
+            if (err) { deliver(nil); return; }
+            [request readAsset:@"latest.sig" atCommit:commit done:^(NSData *sig,NSString *err2){
+                if (err2 || !TDVerifyRelease(raw,sig)) { deliver(nil); return; }
+                NSDictionary *prior=TDCachedReceiverUpdate();
+                if ([prior[@"latest.json"] isEqual:raw]) { deliver(prior); return; }
+                [request readAsset:@"TwinDesk-Receiver.zip" atCommit:commit done:^(NSData *zip,NSString *err3){
+                    deliver(err3 || !zip ? nil : @{@"latest.json":raw,@"latest.sig":sig,@"TwinDesk-Receiver.zip":zip});
+                }];
+            }];
+        }];
+    }];
+}
+
 @implementation TDUpdater
 - (void)end {
     [self.fetch cancel];
     self.fetch=nil;
-    self.token=nil;
+    if (self.relay) nw_connection_cancel(self.relay);
+    self.relay=nil; self.receiverZIP=nil;
     if (active==self) active=nil;
 }
 - (BOOL)deferIfBusy {
     if (active!=self) return YES;
-    if (self.background && (self.busy() || self.parent.attachedSheet || !self.parent.visible || self.parent.miniaturized)) {
+    if (self.background && (self.busy() || self.parent.attachedSheet || self.parent.miniaturized)) {
         [self end];
         return YES;
     }
@@ -123,54 +165,15 @@ static BOOL checkDue(void) {
     a.accessoryView=form;
     [a addButtonWithTitle:@"Check for Updates"];
     [a addButtonWithTitle:@"Cancel"];
-    [a addButtonWithTitle:@"GitHub Access…"];
     [a beginSheetModalForWindow:self.parent completionHandler:^(NSModalResponse choice){
         self.target=picker.indexOfSelectedItem;
-        if (choice==NSAlertFirstButtonReturn || choice==NSAlertThirdButtonReturn) {
+        if (choice==NSAlertFirstButtonReturn) {
             [NSUserDefaults.standardUserDefaults setInteger:policy.indexOfSelectedItem forKey:updateMode];
             if (!self.host) [NSUserDefaults.standardUserDefaults setInteger:self.target forKey:@"TwinDeskUpdateTarget"];
         }
-        if (choice==NSAlertFirstButtonReturn) {
-            self.token=savedToken(NO);
-            if (self.token.length || [TDUpdateFetch cli]) [self check];
-            else [self access:@"Sign in once to read the private TwinDesk repository on this Mac."];
-        } else if (choice==NSAlertThirdButtonReturn) [self access:@"Use GitHub CLI if signed in, or enter a fine-grained GitHub token."];
+        if (choice==NSAlertFirstButtonReturn) [self check];
         else [self end];
     }];
-}
-- (void)access:(NSString *)reason {
-    NSAlert *a=[NSAlert new];
-    a.messageText=@"Private GitHub access";
-    a.informativeText=[reason stringByAppendingString:@"\n\nLimit the token to jerram-vcp/TwinDesk with Contents read-only. It goes directly to GitHub. Save it in Keychain to enable automatic checks."];
-    NSView *v=[[NSView alloc] initWithFrame:NSMakeRect(0,0,326,91)];
-    NSSecureTextField *field=[[NSSecureTextField alloc] initWithFrame:NSMakeRect(0,61,326,26)];
-    field.placeholderString=@"Read-only token";
-    [v addSubview:field];
-    NSButton *save=[NSButton checkboxWithTitle:@"Save in this Mac’s Keychain" target:nil action:nil];
-    save.frame=NSMakeRect(0,32,325,23); [v addSubview:save];
-    NSButton *link=[NSButton buttonWithTitle:@"Create token on GitHub ↗" target:self action:@selector(openGitHub:)];
-    link.frame=NSMakeRect(-5,0,222,30); [v addSubview:link];
-    [a addButtonWithTitle:@"Check"]; [a addButtonWithTitle:@"Cancel"]; [a addButtonWithTitle:@"Forget token"];
-    a.accessoryView=v; a.window.initialFirstResponder=field;
-    [a beginSheetModalForWindow:self.parent completionHandler:^(NSModalResponse choice){
-        NSString *input=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        field.stringValue=@"";
-        if (choice==NSAlertThirdButtonReturn) {
-            OSStatus s=SecItemDelete((__bridge CFDictionaryRef)query());
-            [self notice:@"GitHub access" body:(s==errSecSuccess || s==errSecItemNotFound)?@"TwinDesk has no saved token on this Mac. GitHub CLI settings are unchanged.":@"Couldn’t remove this Keychain entry. Use Keychain Access."];
-        } else if (choice==NSAlertFirstButtonReturn) {
-            if (!input.length && [TDUpdateFetch cli]) { self.token=nil; self.save=NO; [self check]; return; }
-            if (![input hasPrefix:@"github_pat_"] || input.length>512 ||
-                [input rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound) {
-                [self access:@"Enter a fine-grained token beginning with github_pat_."]; return;
-            }
-            self.token=input; self.save=save.state==NSControlStateValueOn;
-            [self check];
-        } else [self end];
-    }];
-}
-- (void)openGitHub:(id)sender {
-    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/settings/personal-access-tokens/new?name=TwinDesk&contents=read"]];
 }
 - (void)showProgress:(NSString *)text cancellable:(BOOL)cancel {
     NSAlert *a=[NSAlert new]; a.messageText=text;
@@ -189,27 +192,55 @@ static BOOL checkDue(void) {
 - (void)networkError:(NSString *)reason {
     if (self.background) { [self end]; return; }
     [self finishProgress];
-    [self access:reason];
+    [self notice:@"Update unavailable" body:reason];
+}
+- (BOOL)offerCachedReceiver {
+    NSDictionary *stored=TDCachedReceiverUpdate();
+    if (!stored) return NO;
+    NSDictionary *release=validatedManifest(stored[@"latest.json"],stored[@"latest.sig"],self.installed,NO);
+    if (![release[@"newer"] boolValue]) return NO;
+    self.receiverZIP=stored[@"TwinDesk-Receiver.zip"];
+    [self evaluate:release];
+    return YES;
+}
+- (void)checkFailed:(NSString *)reason {
+    if (self.host) { [self networkError:reason]; return; }
+    if ([self offerCachedReceiver]) return;
+    if (!pairedAddress.length || !pairedSecret.length) { [self networkError:reason]; return; }
+    self.relay=TDReceiveUpdate(pairedAddress,pairedSecret,^(NSDictionary *files){
+        if ([self deferIfBusy]) return;
+        self.relay=nil;
+        if (files) TDCacheReceiverUpdate(files);
+        // An offline MacBook can offer a newer package, but cannot establish
+        // that the iMac already has the newest public release.
+        if (![self offerCachedReceiver]) [self networkError:reason];
+    });
 }
 - (void)asset:(NSString *)name then:(void (^)(NSData *))next {
-    self.fetch=[[TDUpdateFetch alloc] initWithToken:self.token];
+    self.fetch=[TDUpdateFetch new];
     [self.fetch readAsset:name atCommit:self.commit done:^(NSData *data, NSString *error){
         if ([self deferIfBusy]) return;
-        if (error) [self networkError:error];
-        else next(data);
+        if (!error) next(data);
+        else if ([name hasSuffix:@".zip"]) [self networkError:error];
+        else [self checkFailed:error];
     }];
 }
 - (void)check {
     if (!self.background) [self showProgress:@"Checking for updates…" cancellable:YES];
-    self.fetch=[[TDUpdateFetch alloc] initWithToken:self.token];
+    self.fetch=[TDUpdateFetch new];
     [self.fetch resolveMain:^(NSData *sha, NSString *error) {
         if ([self deferIfBusy]) return;
-        if (error) { [self networkError:error]; return; }
+        if (error) { [self checkFailed:error]; return; }
         self.commit=[[[NSString alloc] initWithData:sha encoding:NSASCIIStringEncoding]
                      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         [self asset:@"latest.json" then:^(NSData *raw){
             [self asset:@"latest.sig" then:^(NSData *signature){
-                [self evaluate:validatedManifest(raw,signature,self.installed,self.host)];
+                NSDictionary *release=validatedManifest(raw,signature,self.installed,self.host);
+                if (!self.host && [release[@"newer"] boolValue]) {
+                    NSDictionary *cache=TDCachedReceiverUpdate();
+                    if ([raw isEqual:cache[@"latest.json"]]) self.receiverZIP=cache[@"TwinDesk-Receiver.zip"];
+                }
+                [self evaluate:release];
             }];
         }];
     }];
@@ -221,16 +252,15 @@ static BOOL checkDue(void) {
         [self notice:@"Couldn’t verify the release" body:@"The publisher signature or version is invalid. This app is unchanged."];
         return;
     }
-    if (self.save && !remember(self.token)) {
-        [self notice:@"Keychain was unavailable" body:@"Retry with Save in Keychain unchecked."]; return;
-    }
     NSString *version=release[@"version"];
     if (![release[@"newer"] boolValue]) {
         markChecked();
         if (self.background) { [self end]; return; }
-        [self notice:@"You’re up to date" body:[NSString stringWithFormat:@"%@ is installed. The latest published version is %@.",self.installed,version]];
+        [self notice:@"You’re up to date" body:[NSString stringWithFormat:@"%@ is installed. The published version is %@.",self.installed,version]];
         return;
     }
+    // The menu panel is normally hidden. Only open it for a verified update.
+    if (self.background && !self.parent.visible) [self.parent makeKeyAndOrderFront:nil];
     if (self.background && mode()==TDInstall) {
         [self download:release];
         return;
@@ -248,7 +278,7 @@ static BOOL checkDue(void) {
 }
 - (void)download:(NSDictionary *)release {
     if (!self.background) [self showProgress:@"Downloading TwinDesk…" cancellable:YES];
-    [self asset:@(TDReleaseAsset((int)self.target)) then:^(NSData *zip){
+    void (^install)(NSData *)=^(NSData *zip){
         // This callback runs on the main thread after a final busy check.
         // Keep the panel locked through verification and launch.
         markChecked();
@@ -258,7 +288,9 @@ static BOOL checkDue(void) {
         TDInstallUpdate(zip,release[@"digest"],release[@"version"],^(NSString *failure){
             [self finishProgress]; [self notice:@"Update stopped" body:failure];
         });
-    }];
+    };
+    if (self.receiverZIP && !self.host) install(self.receiverZIP);
+    else [self asset:self.host ? @"TwinDesk-Host.zip" : @"TwinDesk-Receiver.zip" then:install];
 }
 @end
 
@@ -277,7 +309,7 @@ void TDShowUpdates(NSWindow *window, BOOL busy) {
     if (active.background) [active end];
     if (active || window.attachedSheet) return;
     TDUpdater *u=makeUpdater(window);
-    if (busy) [u notice:@"Finish streaming first" body:u.host?@"Click Stop displays, then open Updates again.":@"Disconnect this iMac before opening Updates."];
+    if (busy) [u notice:@"Finish streaming first" body:u.host?@"Choose Disconnect in the menu bar, then check again.":@"Disconnect this iMac before opening Updates."];
     else [u choose];
 }
 
@@ -285,16 +317,12 @@ static void schedule(NSWindow *window, BOOL (^busy)(void), int seconds) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         // A busy Mac or a failed connection stays eligible for the next tick.
         // Only a verified response starts the six-hour interval.
-        BOOL ready=!active && !window.attachedSheet && window.visible && !window.miniaturized && !busy();
+        BOOL ready=!active && !window.attachedSheet && !window.miniaturized && !busy();
         if (ready && checkDue()) {
-            NSString *token=savedToken(YES);
-            if (token.length || [TDUpdateFetch cli]) {
-                TDUpdater *u=makeUpdater(window);
-                u.busy=busy;
-                u.background=YES;
-                u.token=token;
-                [u check];
-            }
+            TDUpdater *u=makeUpdater(window);
+            u.busy=busy;
+            u.background=YES;
+            [u check];
         }
         schedule(window,busy,5*60);
     });

@@ -8,6 +8,12 @@ enum { TDBoth = TDLeft | TDRight };
 static inline int TDSelected(int index) {
     return index==0 ? TDRight : index==1 ? TDLeft : TDBoth;
 }
+// A single screen goes to whichever iMac pairs. Both mode honours the requested side.
+static inline int TDRouteSide(int selected,int requested) {
+    if (requested!=TDLeft && requested!=TDRight) return 0;
+    if (selected==TDLeft || selected==TDRight) return selected;
+    return selected==TDBoth ? requested : 0;
+}
 static inline bool TDAllReady(int selected, int ready) {
     return selected && (ready & selected) == selected;
 }

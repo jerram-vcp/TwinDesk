@@ -3,6 +3,12 @@
 #include <stdio.h>
 
 int main(void) {
+    assert(TDRouteSide(0,TDLeft)==0 && TDRouteSide(TDLeft,0)==0);
+    for (int i=TDLeft;i<=TDRight;i++) {
+        assert(TDRouteSide(TDLeft,i)==TDLeft);
+        assert(TDRouteSide(TDRight,i)==TDRight);
+        assert(TDRouteSide(TDBoth,i)==i);
+    }
     assert(TDSelected(0)==TDRight);
     assert(TDSelected(1)==TDLeft);
     assert(TDSelected(2)==TDBoth);

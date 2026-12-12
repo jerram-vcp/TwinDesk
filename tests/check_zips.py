@@ -8,6 +8,11 @@ for role, cpu, os in [('Host',0x100000c,0xe0000),('Receiver',0x1000007,0xa0f00)]
     prefix='TwinDesk '+role+'.app/Contents/'
     info=z.read(prefix+'Info.plist')
     plist=plistlib.loads(info)
+    assert plist.get('LSUIElement') is True
+    assert set(plist['NSBonjourServices'])=={'_twpair._tcp','_twreceive._tcp'}
+    if role=='Host':
+        assert plist['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['twindesk-host']
+        assert plist['TDReceiverPackage']['TwinDesk-Receiver.zip']==(Path(sys.argv[1])/'TwinDesk-Receiver.zip').read_bytes()
     exe=prefix+'MacOS/'+plist['CFBundleExecutable']
     assert z.getinfo(exe).external_attr>>16 & 0o111 == 0o111
     binary=z.read(exe)

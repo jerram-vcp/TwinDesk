@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-time private publication. Uses the active GitHub CLI account.
+# Publish to the existing public repository using the active GitHub CLI account.
 # Bash 3.2 and the stock macOS tools suffice once gh and Git are installed.
 set -euo pipefail
 umask 077
@@ -13,6 +13,7 @@ export GIT_AUTHOR_NAME=jerram-vcp GIT_AUTHOR_EMAIL=jerram-vcp@users.noreply.gith
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 owner=jerram-vcp
 repo="$owner/TwinDesk"
+repository_id=1493782450
 url="https://github.com/$repo.git"
 cd "$(dirname "$0")"
 src="$(pwd -P)"
@@ -39,9 +40,20 @@ files=(
     README.md build.command Publish.command .gitignore scripts/package.sh scripts/sign-update.sh
     Common/Link.h Common/Link.m Common/Pointer.h Common/UI.h Common/UI.m Common/Wire.h
     Common/Release.h Common/ReleaseSignature.h Common/ReleaseSignature.m Common/UpdateFetch.h Common/UpdateFetch.m Common/InstallUpdate.h Common/InstallUpdate.m Common/Updater.h Common/Updater.m
+    Common/Discovery.h Common/Discovery.m Common/Invitation.h Common/Invitation.m Common/Placement.h Common/Placement.m
+    tests/discovery.m tests/run-discovery.sh tests/invitation.m tests/run-invitation.sh tests/menu.m tests/run-menu.sh
+    Widget/.gitignore Widget/App-Info.plist Widget/App.entitlements Widget/ConnectIntent.swift Widget/ControlsApp.swift
+    Widget/Extension-Info.plist Widget/Extension.entitlements Widget/README.md Widget/TwinDeskWidgets.swift Widget/build-controls.sh Widget/const-protocols.json
+    Common/UpdateCache.h Common/UpdateCache.m Common/UpdateRelay.h Common/UpdateRelay.m
+    Host/PairService.h Host/PairService.m Receiver/PairClient.h Receiver/PairClient.m
+    Pairing/PairCrypto.c Pairing/PairCrypto.h Pairing/mbedtls-config.h Pairing/MBEDTLS-LICENSE.txt Pairing/NOTICE.md
+    scripts/embed-receiver.sh tests/pair-bonjour.m tests/run-pair-bonjour.sh
+    scripts/pair-crypto.sh tests/crypto.c tests/run-crypto.sh tests/cache.m tests/run-cache.sh
+    tests/pair-client.m tests/run-pair-client.sh tests/pair-service.m tests/run-pair-service.sh tests/relay.m tests/run-relay.sh
     Host/App.icns Host/Capture.h Host/Capture.m Host/DisplayState.h Host/Info.plist Host/Pacing.h
     Host/PointerSender.h Host/PointerSender.m Host/VirtualDisplays.h Host/VirtualDisplays.m Host/main.m
     Receiver/AnnexB.h Receiver/App.icns Receiver/Info.plist Receiver/PointerOverlay.h
+    Receiver/Presentation.h Receiver/Presentation.m tests/presentation.m tests/run-presentation.sh
     Receiver/PointerOverlay.m Receiver/VideoView.h Receiver/VideoView.m Receiver/main.m
     tests/avc.c tests/bench_avc.c tests/check_zips.py tests/displays.c tests/response.c
     tests/run.sh tests/video.py tests/wire.c tests/release.c tests/publisher.py
@@ -49,7 +61,7 @@ files=(
     dist/latest.json dist/latest.sig dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip
 )
 assets=(dist/latest.json dist/latest.sig dist/TwinDesk-Host.zip dist/TwinDesk-Receiver.zip)
-echo "Checking TwinDesk $tag before publishing to private $repo…"
+echo "Checking TwinDesk $tag before publishing to public $repo…"
 for path in "${files[@]}"; do
     dir="$(dirname "$path")"
     [[ ! -L "$dir" && ! -L "$path" && -f "$path" && -s "$path" ]] || fail "Missing or unsafe package file: $path"
@@ -85,18 +97,14 @@ account() {
         fail "Use gh auth login or gh auth switch to sign in as $owner on github.com."
 }
 identity() {
-    gh api "repos/$repo" --jq 'if .full_name == "jerram-vcp/TwinDesk" and .owner.login == "jerram-vcp" and .private == true and .visibility == "private" and .permissions.admin == true and .fork == false and .archived == false then .id else "blocked" end'
+    gh api "repos/$repo" --jq "if .id == $repository_id and .full_name == \"jerram-vcp/TwinDesk\" and .owner.login == \"jerram-vcp\" and .private == false and .visibility == \"public\" and .permissions.admin == true and .fork == false and .archived == false then .id else \"blocked\" end"
 }
 account
-if ! rid="$(identity 2>"$tmp/repo-error")"; then
-    grep -q 'HTTP 404' "$tmp/repo-error" || fail 'Cannot inspect the GitHub repository.'
-    gh repo create "$repo" --private
-    rid="$(identity)"
-fi
-[[ "$rid" =~ ^[0-9]+$ ]] || fail "The repository must be a private, non-fork $repo you administer."
+rid="$(identity)" || fail 'Cannot inspect the existing public TwinDesk repository. No repository was created.'
+[[ "$rid" = "$repository_id" ]] || fail "The existing repository must be public $repo with its recorded identity and administrator access."
 guard() {
     account
-    [[ "$(identity)" = "$rid" ]] || fail 'The repository changed or is no longer private.'
+    [[ "$(identity)" = "$repository_id" ]] || fail 'The repository identity, owner or public visibility changed.'
 }
 # Do all staging, fetching and committing inside an isolated scratch repository.
 # No credential is placed in a URL, a file, or a command argument.
@@ -156,8 +164,12 @@ refs="$(g ls-remote --refs "$url")"
 [[ "$(refsha refs/heads/main)" = "$commit" ]] || fail 'Remote main verification failed.'
 if [[ -z "$previous" ]]; then
     [[ -z "$(refsha "refs/tags/$tag")" ]] || fail 'A release tag appeared during publication.'
+    cat > "$tmp/release-notes.md" <<'NOTES'
+Fixes Receiver full screen behaviour on the iMac. Host and Receiver get signed public updates without a GitHub account, with native menu bar controls and six-digit pairing. Optional TwinDesk Controls source is included.
+NOTES
+    guard
     gh release create "$tag" --repo "$repo" --target "$commit" --title "TwinDesk $tag" \
-        --notes 'TwinDesk for the MacBook Pro and Intel iMacs. Includes the in-app updater.' "${assets[@]}"
+        --notes-file "$tmp/release-notes.md" "${assets[@]}"
 fi
 guard
 refs="$(g ls-remote --refs "$url")"
@@ -171,4 +183,4 @@ gh release download "$tag" --repo "$repo" --dir "$tmp/downloads"
 for file in "${assets[@]}"; do
     cmp -s "$file" "$tmp/downloads/${file##*/}" || fail "Uploaded $file did not verify."
 done
-echo "Verified private release https://github.com/$repo/releases/tag/$tag"
+echo "Verified public release https://github.com/$repo/releases/tag/$tag"

@@ -2,7 +2,9 @@
 #import <Network/Network.h>
 #import "Wire.h"
 
-NSString *TDNewCode(void);
+NSString *TDNewCode(void); // random 256-bit TLS secret, never the visible code
+NSString *TDSixDigits(void);
+NSString *TDDigits(NSString *input);
 NSString *TDNormalize(NSString *code);
 nw_parameters_t TDParameters(NSString *code);
 void TDSend(nw_connection_t c, NSData *data);

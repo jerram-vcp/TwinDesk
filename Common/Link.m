@@ -3,30 +3,35 @@
 #import <Security/Security.h>
 #import <Security/CipherSuite.h>
 
-static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 NSString *TDNewCode(void) {
-    NSMutableString *s = [NSMutableString string];
-    for (int i = 0; i < 16; ++i) {
-        if (i && i%4 == 0) [s appendString:@"-"];
-        [s appendFormat:@"%c", alphabet[arc4random_uniform(sizeof(alphabet)-1)]];
-    }
-    return s;
+    // Only this random session credential is used for the TLS connections.
+    uint8_t bytes[32];
+    arc4random_buf(bytes,sizeof(bytes));
+    NSMutableString *secret=[NSMutableString stringWithCapacity:64];
+    for (size_t i=0;i<sizeof(bytes);i++) [secret appendFormat:@"%02x",bytes[i]];
+    memset_s(bytes,sizeof(bytes),0,sizeof(bytes));
+    return secret;
 }
-NSString *TDNormalize(NSString *code) {
-    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@" -\t\n\r"];
-    NSString *s = [[code.uppercaseString componentsSeparatedByCharactersInSet:sep] componentsJoinedByString:@""];
-    NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:@(alphabet)];
-    if (s.length != 16 || [s rangeOfCharacterFromSet:valid.invertedSet].location != NSNotFound) return nil;
-    return s;
+NSString *TDNormalize(NSString *secret) {
+    if (secret.length!=64 || strspn(secret.UTF8String,"0123456789abcdef")!=64) return nil;
+    return secret;
+}
+NSString *TDSixDigits(void) {
+    return [NSString stringWithFormat:@"%06u",arc4random_uniform(1000000)];
+}
+NSString *TDDigits(NSString *input) {
+    NSCharacterSet *sep=[NSCharacterSet characterSetWithCharactersInString:@" -\t\n\r"];
+    NSString *s=[[input componentsSeparatedByCharactersInSet:sep] componentsJoinedByString:@""];
+    return s.length==6 && strspn(s.UTF8String,"0123456789")==6 ? s : nil;
 }
 nw_parameters_t TDParameters(NSString *code) {
     NSString *secret = TDNormalize(code);
     if (!secret) return nil;
     // Apple Network.framework's peer-to-peer sample uses the same PSK pattern.
     nw_parameters_t params = nw_parameters_create_secure_tcp(^(nw_protocol_options_t tls) {
-        const char identity[] = "TwinDesk-v1";
+        const char identity[] = "TwinDesk-v2";
         uint8_t hash[32];
-        CCHmac(kCCHmacAlgSHA256, secret.UTF8String, 16, identity, sizeof(identity)-1, hash);
+        CCHmac(kCCHmacAlgSHA256, secret.UTF8String, 64, identity, sizeof(identity)-1, hash);
         sec_protocol_options_t opts = nw_tls_copy_sec_protocol_options(tls);
         sec_protocol_options_add_pre_shared_key(opts,
             dispatch_data_create(hash, sizeof(hash), NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT),

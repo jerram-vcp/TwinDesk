@@ -55,7 +55,7 @@ cat > "$scratch/verify.m" <<'OBJC'
 #import "InstallUpdate.m"
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 2) return 2;
+        if (argc != 2 && argc != 3) return 2;
         NSString *root = @(argv[1]);
         NSData *raw = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"latest.json"]];
         NSData *sig = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"latest.sig"]];
@@ -75,6 +75,27 @@ int main(int argc, const char **argv) {
                 fprintf(stderr, "The %s update archive is invalid.\n", role.UTF8String); return 1;
             }
         }
+        if (argc==3) {
+            NSDictionary *info=[NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@(argv[2])] error:NULL];
+            NSDictionary *package=info[@"TDReceiverPackage"];
+            if (![info[@"TDMbedTLSLicense"] isKindOfClass:NSString.class] || ![info[@"TDMbedTLSLicense"] length] ||
+                ![package isKindOfClass:NSDictionary.class] || package.count!=3) return 1;
+            NSData *embedded=package[@"latest.json"], *signature=package[@"latest.sig"], *archive=package[@"TwinDesk-Receiver.zip"];
+            if (![embedded isKindOfClass:NSData.class] || ![signature isKindOfClass:NSData.class] ||
+                ![archive isKindOfClass:NSData.class] || !TDVerifyRelease(embedded,signature)) {
+                fprintf(stderr,"The embedded Receiver signature is invalid.\n");return 1;
+            }
+            NSDictionary *receiver=[NSJSONSerialization JSONObjectWithData:embedded options:0 error:NULL];
+            NSDictionary *hashes=[receiver isKindOfClass:NSDictionary.class]?receiver[@"sha256"]:nil;
+            NSData *standalone=[NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"TwinDesk-Receiver.zip"]];
+            if (![receiver isKindOfClass:NSDictionary.class] || receiver.count!=2 ||
+                ![receiver[@"version"] isEqual:manifest[@"version"]] ||
+                ![hashes isKindOfClass:NSDictionary.class] || hashes.count!=1 ||
+                ![hashes[@"Receiver"] isKindOfClass:NSString.class] ||
+                !DigestMatches(archive,hashes[@"Receiver"]) || ![archive isEqualToData:standalone]) {
+                fprintf(stderr,"The embedded Receiver does not match its release.\n");return 1;
+            }
+        }
         return 0;
     }
 }
@@ -92,6 +113,7 @@ for role in Host Receiver; do
     unzip -qq -n "$release_root/TwinDesk-$role.zip" -d "$scratch/$role"
     codesign --verify --deep --strict "$scratch/$role/TwinDesk $role.app"
 done
+"$scratch/verify" "$release_root" "$scratch/Host/TwinDesk Host.app/Contents/Info.plist"
 if [[ "$1" == --from-build ]]; then
     for name in latest.json latest.sig TwinDesk-Host.zip TwinDesk-Receiver.zip; do
         [[ ! -L "dist/$name" ]] || fail "Unsafe destination dist/$name."

@@ -1,5 +1,8 @@
 #import "UI.h"
 #import "Updater.h"
+#import "UpdateRelay.h"
+#import "PairService.h"
+#import "Invitation.h"
 #import "Link.h"
 #import "VirtualDisplays.h"
 #import "Capture.h"
@@ -26,117 +29,208 @@ static NSString *Addresses(void) {
     return addresses.count ? [addresses.array componentsJoinedByString:@"   /   "] : @"Connect to Ethernet or Wi-Fi";
 }
 
-@interface Host : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@interface Host : NSObject <TDMenuOwner>
 @end
 @implementation Host {
     NSWindow *_panel;
     NSButton *_toggle, *_copy;
     NSTextField *_code, *_status, *_address, *_state[3];
-    NSSegmentedControl *_preset, *_mode;
+    NSPopUpButton *_preset;
+    int _preferred;
+    BOOL _pendingOpen;
+    TDInvitationClient *_invitation;
+    NSString *_sessionSecret, *_receiverAddress, *_receiverSecret, *_hostCode;
+    BOOL _initiating;
+    int _inviteSide;
     int _sides, _ready;
     unsigned _invalid[3];
     VirtualDisplays *_displays;
     Capture *_capture[3];
     nw_listener_t _listener;
+    TDPairService *_pairService;
     NSMutableSet *_pending;
     nw_connection_t _peer[3];
     TDFlow _flow[3];
     TDProfile _profile;
     TDPacer _stats[3];
     BOOL _windowOpen[3];
-    NSTextField *_format[3], *_presetNote;
+    NSTextField *_presetNote;
     PointerSender *_pointer[3];
     id _activity;
     NSUInteger _epoch;
     BOOL _listening;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    InstallMenu(@"TwinDesk Host");
-    NSMenu *appMenu = [NSApp.mainMenu itemAtIndex:0].submenu;
-    [appMenu insertItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@"" atIndex:0].target = self;
-    [appMenu insertItem:[NSMenuItem separatorItem] atIndex:1];
-    _panel = Panel(@"Host",550,560);
-    _panel.title = [@"TwinDesk Host " stringByAppendingString:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]];
-    _panel.delegate = self;
-    NSView *v = _panel.contentView;
-    Action(v,@"Updates…",NSMakeRect(284,26,102,35),self,@selector(checkForUpdates:));
-    _toggle = Action(v,@"Start displays",NSMakeRect(388,26,140,35),self,@selector(toggle:));
-    _toggle.keyEquivalent = @"\r";
-    NSView *card = Card(v, NSMakeRect(26,85,498,107));
-    Label(card,@"Pairing code",NSMakeRect(18,13,330,20),13,Subtle());
-    _code = Label(card,@"—",NSMakeRect(18,36,360,33),22,nil);
-    _code.font = [NSFont monospacedSystemFontOfSize:22 weight:NSFontWeightMedium];
-    _code.selectable = YES;
-    _copy = Action(card,@"Copy code",NSMakeRect(358,31,125,34),self,@selector(copyCode:));
-    _copy.enabled = NO;
-    _address = Label(card,@"",NSMakeRect(18,75,465,22),13,Subtle());
-    _address.selectable = YES;
-    [self refreshAddress];
+    _panel=Panel(@"Host",self);
+    NSView *v=TDPage(_panel,0);
+    NSView *card=Card(v,NSMakeRect(14,51,296,49));
+    _code=Label(card,@"",NSMakeRect(13,7,157,37),26,nil);
+    _code.font=[NSFont monospacedDigitSystemFontOfSize:26 weight:NSFontWeightSemibold];
+    _code.selectable=YES; _code.accessibilityLabel=@"Pairing code";
+    _copy=Action(card,@"Copy Code",NSMakeRect(177,8,110,32),self,@selector(copyCode:));
+    _copy.hidden=YES;
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    _sides=TDSelected((int)MAX(0,MIN(2,[prefs integerForKey:@"DisplayMode"])));
+    _preferred=_sides==TDBoth ? ([prefs boolForKey:@"FirstOnLeft"]?TDLeft:TDRight) : _sides;
+    _status=TDStatusLabel(v);
+    _toggle=Action(v,@"Disconnect",NSMakeRect(167,151,146,33),self,@selector(disconnectMenu:));
+    _toggle.enabled=NO;
+    NSView *settings=TDPage(_panel,1);
+    NSView *picture=Card(settings,NSMakeRect(14,49,296,70));
+    Label(picture,@"Picture",NSMakeRect(12,13,100,21),13,nil);
+    _preset=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(129,6,157,30) pullsDown:NO];
+    [_preset addItemsWithTitles:@[@"Fast Wi-Fi",@"Sharp 60",@"Sharp 30"]];
+    _preset.target=self; _preset.action=@selector(presetChanged:);
+    _preset.accessibilityLabel=@"Picture quality";
+    [_preset selectItemAtIndex:MAX(0,MIN(2,[prefs integerForKey:@"QualityMode"]))];
+    [picture addSubview:_preset];
+    _presetNote=Label(picture,@"",NSMakeRect(12,42,274,21),12,Subtle());
+    NSView *screens=Card(settings,NSMakeRect(14,127,296,77));
     for (int i=1;i<=2;i++) {
-        NSView *tile = Card(v, NSMakeRect(i==1?26:282,205,242,94));
-        Label(tile,i==1?@"Left   ·   2013 iMac":@"Right   ·   2017 iMac",NSMakeRect(15,12,215,25),17,nil);
-        _format[i] = Label(tile,@"2560 × 1440",NSMakeRect(15,39,210,19),13,Subtle());
-        _state[i] = Label(tile,@"Offline",NSMakeRect(15,62,210,22),14,Subtle());
+        CGFloat y=i==1?11:49;
+        Label(screens,i==1?@"Left":@"Right",NSMakeRect(12,y,65,19),13,nil);
+        _state[i]=Label(screens,@"Off",NSMakeRect(75,y,208,19),12,Subtle());
+        _state[i].alignment=NSTextAlignmentRight;
+        _state[i].toolTip=@"Acknowledged frames and network round trip to the iMac.";
     }
-    Label(v,@"Use displays",NSMakeRect(28,323,135,22),14,nil);
-    _mode = [NSSegmentedControl segmentedControlWithLabels:@[@"2017 only",@"2013 only",@"Both iMacs"]
-        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(modeChanged:)];
-    _mode.frame = NSMakeRect(166,317,358,33);
-    _mode.selectedSegment = 0;
-    [v addSubview:_mode];
-    Label(v,@"Video",NSMakeRect(28,368,129,21),14,nil);
-    _preset = [NSSegmentedControl segmentedControlWithLabels:@[@"Fast Wi-Fi",@"Sharp 60",@"Sharp 30"]
-        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(presetChanged:)];
-    _preset.frame = NSMakeRect(166,362,358,33);
-    _preset.selectedSegment = 0;
-    [v addSubview:_preset];
-    _presetNote = Label(v,@"",NSMakeRect(28,409,490,40),13,Subtle());
-    Action(v,@"Arrange screens…",NSMakeRect(364,455,164,34),self,@selector(settings:));
-    _status = Label(v,@"",NSMakeRect(28,458,325,94),14,nil);
+    TDRule(screens,38);
+    _address=Label(settings,@"",NSMakeRect(17,214,143,38),12,Subtle());
+    _address.selectable=YES; _address.accessibilityLabel=@"MacBook address";
+    Action(settings,@"Arrange Screens…",NSMakeRect(155,214,158,32),self,@selector(settings:));
     [self presetChanged:nil];
-    [self modeChanged:nil];
-    [_panel makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
-    TDScheduleUpdates(_panel, ^BOOL{ return self->_displays != nil; });
+    [self resetStats];
+    _code.stringValue=@"Offline";
+    _status.stringValue=@"Choose Connect in the menu bar.";
+    TDScheduleUpdates(_panel, ^BOOL{ return self->_displays != nil || self->_panel.visible; });
+    if (_pendingOpen) { _pendingOpen=NO; Later(.2,^{ TDOpenMenu(self->_panel,YES); }); }
+}
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    for (NSURL *url in urls) {
+        if (![url.scheme.lowercaseString isEqual:@"twindesk-host"] || ![url.host.lowercaseString isEqual:@"connect"]) continue;
+        // A widget can open the chooser. It cannot select a peer or start capture.
+        if (_panel) Later(.1,^{ TDOpenMenu(self->_panel,YES); });
+        else _pendingOpen=YES;
+        break;
+    }
+}
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    if (!visible) Later(.1,^{ TDOpenMenu(self->_panel,NO); });
+    return NO;
 }
 - (void)checkForUpdates:(id)sender {
-    [_panel makeKeyAndOrderFront:nil];
-    TDShowUpdates(_panel, _displays != nil);
+    TDPresent(_panel,0);
+    TDShowUpdates(_panel,_displays != nil);
+}
+- (void)disconnectMenu:(id)sender {
+    if (_displays) [self stop:@"Disconnected."];
+    [_panel orderOut:nil];
+}
+- (void)resetStats {
+    for (int i=1;i<=2;i++) _state[i].stringValue=(_sides&i)?@"Offline":@"Off";
+}
+- (void)setPosition:(NSInteger)side both:(BOOL)both {
+    _preferred=(int)side; _sides=both?TDBoth:_preferred;
+    [NSUserDefaults.standardUserDefaults setInteger:both?2:side==TDRight?0:1 forKey:@"DisplayMode"];
+    [NSUserDefaults.standardUserDefaults setBool:side==TDLeft forKey:@"FirstOnLeft"];
+    [self resetStats];
+}
+- (void)showLocation:(id)sender {
+    BOOL running=_displays!=nil;
+    TDChooseLocation(_panel,_preferred,_sides==TDBoth,YES,running,running?@"Arrange Screens…":@"Done",^(NSInteger side,BOOL both){
+        if (self->_displays) [self settings:nil]; else [self setPosition:side both:both];
+    });
+}
+- (void)pairByCode:(id)sender {
+    if (_displays) {
+        if (_hostCode) {
+            _initiating=NO;
+            _code.stringValue=_hostCode; _copy.hidden=NO;
+            [self update];
+        }
+        TDPresent(_panel,0); return;
+    }
+    TDChooseLocation(_panel,_preferred,_sides==TDBoth,YES,NO,@"Show Code",^(NSInteger side,BOOL both){
+        if (self->_displays) return;
+        [self setPosition:side both:both]; [self startDisplays];
+    });
+}
+- (int)available {
+    return _sides & ~((_peer[1]?TDLeft:0)|(_peer[2]?TDRight:0));
+}
+- (void)selectMachine:(NSMenuItem *)item {
+    TDNearby *machine=item.representedObject;
+    if (!machine || _invitation || _receiverAddress || (_displays && (!_listening || !self.available))) return;
+    TDAuthenticate(_panel,machine,nil,^(NSString *address,NSString *secret){
+        BOOL running=self->_displays!=nil;
+        int available=self.available;
+        if (running && !available) { TDPresent(self->_panel,0); return; }
+        int position=(available&self->_preferred)?self->_preferred:available;
+        TDChooseLocation(self->_panel,position,self->_sides==TDBoth,!running,running && available!=TDBoth,@"Connect",^(NSInteger side,BOOL both){
+            if (running!=(self->_displays!=nil) || (running && !(self.available & side))) return;
+            self->_initiating=YES;
+            self->_code.stringValue=@"Pairing…"; self->_copy.hidden=YES;
+            self->_receiverAddress=address; self->_receiverSecret=secret; self->_inviteSide=(int)side;
+            if (!running) {
+                [self setPosition:side both:both];
+                [self startDisplays];
+            } else {
+                TDPresent(self->_panel,0);
+                [self sendInvitation];
+            }
+        });
+    });
+}
+- (void)sendInvitation {
+    if (!_receiverAddress || !_sessionSecret || _invitation) return;
+    int side=_inviteSide;
+    _invitation=[TDInvitationClient new];
+    _code.stringValue=@"Pairing…";
+    _status.stringValue=@"Connecting to the iMac…";
+    TDMenuState(_panel,YES,NO);
+    NSUInteger epoch=_epoch;
+    [_invitation sendToAddress:_receiverAddress pairingSecret:_receiverSecret sessionSecret:_sessionSecret side:side done:^(BOOL accepted){
+        if (self->_epoch!=epoch) return;
+        self->_invitation=nil;
+        [self update];
+        if (!accepted && !self->_peer[side]) {
+            [self invitationFailed];
+        } else if (accepted && !self->_peer[side]) {
+            Later(14,^{
+                if (epoch==self->_epoch && self->_initiating && !self->_peer[side] && side==self->_inviteSide) [self invitationFailed];
+            });
+        }
+    }];
+    _receiverAddress=nil; _receiverSecret=nil;
+}
+- (void)invitationFailed {
+    NSString *error=@"Couldn’t connect. Choose the iMac in Connect and enter its current code.";
+    if (!_peer[1] && !_peer[2]) [self stop:error];
+    else { _initiating=NO; _code.stringValue=_hostCode; _copy.hidden=NO; _status.stringValue=error; }
 }
 - (void)presetChanged:(id)sender {
-    _profile=TDProfileAt((int)_preset.selectedSegment);
-    NSString *format=[NSString stringWithFormat:@"%d × %d   ·   up to %d fps",_profile.width,_profile.height,_profile.fps];
-    for (int i=1;i<=2;i++) {
-        _format[i].stringValue=format;
-        _state[i].toolTip=@"FPS counts video frames acknowledged. Round trip includes delivery and receiver submission, before display scanout.";
-    }
-    _presetNote.stringValue = _preset.selectedSegment==0 ?
-        @"Streams at 1080p for quicker response. Choose Sharp for finer text. All modes keep the 2560 × 1440 desktop." :
-        @"Streams the full 2560 × 1440 desktop. Choose Fast Wi-Fi if you notice lag while scrolling.";
-}
-- (void)modeChanged:(id)sender {
-    _sides=TDSelected((int)_mode.selectedSegment);
-    for (int i=1;i<=2;i++) _state[i].stringValue=(_sides&i)?@"Offline":@"Off";
-    _status.stringValue = _sides==TDBoth ? @"Start displays, then enter the same code on both iMacs." :
-        [NSString stringWithFormat:@"Start displays, then open Receiver on the %@ iMac and choose %@.",
-            _sides==TDRight?@"2017":@"2013",_sides==TDRight?@"Right":@"Left"];
+    if (sender) [NSUserDefaults.standardUserDefaults setInteger:_preset.indexOfSelectedItem forKey:@"QualityMode"];
+    _profile=TDProfileAt((int)_preset.indexOfSelectedItem);
+    _presetNote.stringValue=[NSString stringWithFormat:@"%d × %d   ·   up to %d fps",_profile.width,_profile.height,_profile.fps];
 }
 - (void)refreshAddress {
-    _address.stringValue = [@"Manual address   " stringByAppendingString:Addresses()];
-    Later(10, ^{ [self refreshAddress]; });
+    _address.stringValue=Addresses();
+    _address.toolTip=_address.stringValue;
 }
 - (void)settings:(id)sender {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.Displays-Settings.extension"]];
 }
 - (void)copyCode:(id)sender {
+    if (!_listening) return;
     [NSPasteboard.generalPasteboard clearContents];
-    [NSPasteboard.generalPasteboard setString:_code.stringValue forType:NSPasteboardTypeString];
+    [NSPasteboard.generalPasteboard setString:TDDigits(_code.stringValue) forType:NSPasteboardTypeString];
+    _copy.title=@"Copied";
+    Later(1.5, ^{ self->_copy.title=@"Copy Code"; });
 }
-- (void)toggle:(id)sender {
-    if (_panel.attachedSheet) return;
-    if (_displays) { [self stop:@"Stopped. Starting again creates a new code."]; return; }
+- (void)startDisplays {
+    TDPresent(_panel,0);
+    _code.stringValue=@"Starting…";
     if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) {
-        _status.stringValue = @"Allow TwinDesk Host in Privacy & Security → Screen & System Audio Recording. Quit and reopen this app, then start again.";
+        [self stop:@"Allow TwinDesk Host in Screen & System Audio Recording. Quit and reopen Host, then try again."];
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
         return;
     }
@@ -144,8 +238,8 @@ static NSString *Addresses(void) {
     _displays = [VirtualDisplays new];
     _activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
         reason:@"Serving live TwinDesk displays"];
-    _preset.enabled = _mode.enabled = NO;
-    _toggle.title = @"Stop displays";
+    _preset.enabled=NO; _toggle.enabled=YES;
+    TDMenuState(_panel,YES,NO);
     _status.stringValue = @"Adding extended desktop…";
     NSError *error = nil;
     if (![_displays startWithSides:_sides error:&error]) { [self stop:error.localizedDescription]; return; }
@@ -233,20 +327,25 @@ static NSString *Addresses(void) {
 }
 - (void)listen {
     _pending = [NSMutableSet set];
-    NSString *code = TDNewCode();
-    _listener = nw_listener_create_with_port(TD_PORT,TDParameters(code));
+    NSString *secret = _sessionSecret = TDNewCode();
+    NSString *code = TDSixDigits();
+    _pairService=[[TDPairService alloc] initWithCode:code secret:secret];
+    _listener = nw_listener_create_with_port(TD_PORT,TDParameters(secret));
     if (!_listener) { [self stop:@"Cannot start network listener."]; return; }
     nw_listener_set_queue(_listener,dispatch_get_main_queue());
-    nw_listener_set_advertise_descriptor(_listener,
-        nw_advertise_descriptor_create_bonjour_service("TwinDesk", "_twindesk._tcp", "local."));
     NSUInteger epoch = _epoch;
     nw_listener_set_state_changed_handler(_listener, ^(nw_listener_state_t state, nw_error_t error) {
         if (self->_epoch != epoch) return;
         if (state == nw_listener_state_ready) {
-            self->_code.stringValue = code;
-            self->_copy.enabled = YES;
-            self->_listening = YES;
-            [self update];
+            [self->_pairService start:^(BOOL ready) {
+                if (epoch!=self->_epoch) return;
+                if (!ready) { [self stop:@"Pairing could not start. Check Local Network access and close any other Host."]; return; }
+                self->_hostCode=[NSString stringWithFormat:@"%@ %@",[code substringToIndex:3],[code substringFromIndex:3]];
+                if (!self->_initiating) { self->_code.stringValue=self->_hostCode; self->_copy.hidden=NO; }
+                self->_listening=YES;
+                [self update];
+                [self sendInvitation];
+            }];
         } else if (state == nw_listener_state_failed) {
             [self stop:[NSString stringWithFormat:@"Cannot listen on TCP 49821 (error %d). Check Local Network access and close any other TwinDesk Host.",nw_error_get_error_code(error)]];
         } else if (state == nw_listener_state_waiting) {
@@ -261,20 +360,27 @@ static NSString *Addresses(void) {
 }
 - (void)update {
     if (!_listening) return;
+    TDMenuState(_panel,YES,self.available && !_invitation && !_receiverAddress && (!_initiating || _peer[_inviteSide]));
     for (int i=1;i<=2;i++) {
         if (!(_sides & i)) continue;
         _state[i].stringValue = _peer[i] ? @"●  Connected" : @"Waiting for iMac";
         _state[i].textColor = _peer[i] ? Mint() : Subtle();
     }
+    if (_initiating) {
+        if (!_peer[_inviteSide]) { _status.stringValue=@"Connecting to the iMac…"; return; }
+        _initiating=NO;
+        if (!TDPage(_panel,0).hidden && !_panel.attachedSheet) [_panel orderOut:nil];
+        _code.stringValue=_hostCode; _copy.hidden=NO;
+    }
     if (_sides!=TDBoth) {
-        _status.stringValue = _peer[_sides] ? @"Connected. Drag a window to the iMac. Keep Host running." :
-            [NSString stringWithFormat:@"On the %@ iMac, enter this code in Receiver, choose %@ and click Connect.",
-                _sides==TDRight?@"2017":@"2013",_sides==TDRight?@"Right":@"Left"];
+        _status.stringValue = _peer[_sides] ? @"Connected to the iMac." :
+            @"Enter this code on either iMac.";
         return;
     }
     _status.stringValue = _peer[1] && _peer[2] ?
-        @"Both iMacs are connected. Drag windows to either side. Keep this app running." :
-        @"On each iMac, open Receiver and enter the code above. Choose Left on one iMac and Right on the other.";
+        @"Both iMacs are connected." :
+        _peer[1] ? @"Left connected. Enter this code on the right iMac." :
+        _peer[2] ? @"Right connected. Enter this code on the left iMac." : @"Enter this code on both iMacs.";
 }
 - (void)accept:(nw_connection_t)c {
     [_pending addObject:c];
@@ -287,6 +393,13 @@ static NSString *Addresses(void) {
             TDRead(link,1,^(NSData *d) {
                 if (![self->_pending containsObject:link]) return;
                 int i = d ? *(const uint8_t *)d.bytes : 0;
+                if (i==TDUpdateOffer) {
+                    // The authenticated update channel never claims a display.
+                    TDProvideReceiverUpdate(^(NSDictionary *files) {
+                        if ([self->_pending containsObject:link]) TDSendReceiverUpdate(link,files);
+                    });
+                    return;
+                }
                 if (i==(TDPointerOffer|TDLeft) || i==(TDPointerOffer|TDRight)) {
                     int side=i & ~TDPointerOffer;
                     if (!self->_peer[side]) { [self drop:link]; return; }
@@ -295,9 +408,8 @@ static NSString *Addresses(void) {
                     return;
                 }
                 if (i!=TDLeft && i!=TDRight) { [self drop:link]; return; }
-                if (!(self->_sides & i) || self->_peer[i]) {
-                    if (!(self->_sides & i)) self->_status.stringValue =
-                        self->_sides==TDRight?@"Choose Right in Receiver to connect to the 2017 display.":@"Choose Left in Receiver to connect to the 2013 display.";
+                i=TDRouteSide(self->_sides,i);
+                if (!i || self->_peer[i]) {
                     TDByte(link,0);
                     Later(0.5, ^{ [self drop:link]; });
                     return;
@@ -368,12 +480,24 @@ static NSString *Addresses(void) {
 - (void)stop:(NSString *)reason {
     _epoch++;
     _listening = NO;
+    [_invitation cancel]; _invitation=nil;
+    _sessionSecret=nil; _receiverAddress=nil; _receiverSecret=nil; _hostCode=nil; _initiating=NO;
+    [_pairService stop]; _pairService=nil;
     if (_listener) nw_listener_cancel(_listener);
     _listener = nil;
     for (nw_connection_t c in _pending) nw_connection_cancel(c);
     _pending = nil;
     for (int i=1;i<=2;i++) {
-        if (_peer[i]) nw_connection_cancel(_peer[i]);
+        if (_peer[i]) {
+            // An explicit stop should free the Receiver immediately, without a reconnect loop.
+            nw_connection_t closing=_peer[i];
+            uint8_t end[TDHeaderSize]={TDEndDisplay,0,0,0,0};
+            dispatch_data_t payload=dispatch_data_create(end,sizeof end,NULL,DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+            nw_connection_send(closing,payload,NW_CONNECTION_FINAL_MESSAGE_CONTEXT,true,^(nw_error_t error){
+                if (error) nw_connection_cancel(closing);
+            });
+            Later(.7,^{ nw_connection_cancel(closing); });
+        }
         _peer[i] = nil;
         [_pointer[i] close];
         _pointer[i]=nil;
@@ -388,21 +512,21 @@ static NSString *Addresses(void) {
     _activity=nil;
     [_displays stop];
     _displays = nil;
-    _code.stringValue = @"—";
-    _copy.enabled = NO;
+    _copy.hidden=YES;
+    TDMenuState(_panel,NO,YES);
     _ready = 0;
-    _preset.enabled = _mode.enabled = YES;
-    _toggle.title = @"Start displays";
+    _preset.enabled=YES; _toggle.enabled=NO;
+    _code.stringValue=@"Offline";
     _status.stringValue = reason ?: @"Stopped";
 }
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
+
 - (void)applicationWillTerminate:(NSNotification *)note { [self stop:@""]; }
 @end
 
 int main(void) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
-        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         __attribute__((objc_precise_lifetime)) Host *delegate = [Host new];
         app.delegate = delegate;
         [app run];
